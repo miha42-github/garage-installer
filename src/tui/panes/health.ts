@@ -89,6 +89,7 @@ export function createHealthPane(
   const innerWidth = Math.max(20, viewWidth - 4);
 
   add(new Label({
+    overwriteRectangle: true,
     parent,
     zIndex: Z_TEXT,
     rectangle: {
@@ -102,6 +103,7 @@ export function createHealthPane(
   }));
 
   add(new Label({
+    overwriteRectangle: true,
     parent,
     zIndex: Z_TEXT,
     rectangle: {
@@ -178,6 +180,7 @@ export function createHealthPane(
     }));
 
     add(new Label({
+    overwriteRectangle: true,
       parent,
       zIndex: Z_TEXT,
       rectangle: {
@@ -191,6 +194,7 @@ export function createHealthPane(
     }));
 
     add(new Label({
+    overwriteRectangle: true,
       parent,
       zIndex: Z_TEXT,
       rectangle: {
@@ -204,6 +208,7 @@ export function createHealthPane(
     }));
 
     add(new Label({
+    overwriteRectangle: true,
       parent,
       zIndex: Z_TEXT,
       rectangle: {
@@ -240,6 +245,7 @@ export function createHealthPane(
     }));
 
     add(new Label({
+    overwriteRectangle: true,
       parent,
       zIndex: Z_TEXT,
       rectangle: {
@@ -257,6 +263,7 @@ export function createHealthPane(
 
     [0, 1, 2, 3, 4, 5, 6, 7].forEach((lineIndex) => {
       add(new Label({
+    overwriteRectangle: true,
         parent,
         zIndex: Z_TEXT,
         rectangle: {
@@ -299,6 +306,7 @@ export function createHealthPane(
   }));
 
   add(new Label({
+    overwriteRectangle: true,
     parent,
     zIndex: Z_TEXT,
     rectangle: {
@@ -316,6 +324,7 @@ export function createHealthPane(
 
   for (let lineIndex = 0; lineIndex < logLines; lineIndex++) {
     add(new Label({
+    overwriteRectangle: true,
       parent,
       zIndex: Z_TEXT,
       rectangle: {

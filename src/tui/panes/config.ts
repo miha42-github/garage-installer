@@ -100,6 +100,7 @@ export type ConfigPaneController = {
   setVisible: (v: boolean) => void;
   reload: (configFile?: string) => Promise<void>;
   handleKey: (key: string) => boolean;
+  clearDisplay: () => void;
   destroy: () => void;
 };
 
@@ -143,7 +144,6 @@ export function createConfigPane(
   configFile?: string,
 ): ConfigPaneController {
   const components: Component[] = [];
-  const Z_BG = 10;
   const Z = 11;
 
   const add = <T extends Component>(c: T): T => {
@@ -153,12 +153,12 @@ export function createConfigPane(
 
   const innerWidth = Math.max(20, width - 4);
 
-  add(new Box({
-    parent,
-    zIndex: Z_BG,
-    rectangle: { column: offsetColumn, row: offsetRow, width, height: Math.max(1, _height) },
-    theme: { base: C.bg },
-  }));
+  // No full-pane background Box here (unlike an earlier version of this file).
+  // deno_tui@2.1.11 fails to composite Labels correctly when a same-sized Box
+  // occupies the same region at a lower zIndex on the same tick they're first
+  // drawn — the pane renders entirely blank. health.ts/validate.ts never had
+  // this covering Box and render fine; C.bg on the root Tui already paints
+  // the terminal background, so this Box was purely decorative.
 
   // ── State ──
   const configData = new Signal<GarageClusterFile | null>(null);
@@ -168,23 +168,27 @@ export function createConfigPane(
   const editBuffer = new Signal("");
   const saveStatus = new Signal(" ");
   const errorMsg = new Signal(" ");
+  const blanked = new Signal(false);
 
   // ── Labels ──
   add(new Label({
+    overwriteRectangle: true,
     parent, zIndex: Z,
     rectangle: { column: 2 + offsetColumn, row: 1 + offsetRow, width: innerWidth, height: 1 },
     theme: { base: C.amber },
     text: new Computed(() => {
+      if (blanked.value) return " ";
       const cfg = configData.value;
       return `CONFIG  [${modeLabel(phase.value, cfg !== null)}]`;
     }),
   }));
 
   add(new Label({
+    overwriteRectangle: true,
     parent, zIndex: Z,
     rectangle: { column: 2 + offsetColumn, row: 2 + offsetRow, width: innerWidth, height: 1 },
     theme: { base: C.amberMuted },
-    text: new Computed(() => modeHint(phase.value, configData.value !== null)),
+    text: new Computed(() => blanked.value ? " " : modeHint(phase.value, configData.value !== null)),
   }));
 
   // Section headers (static text)
@@ -196,10 +200,11 @@ export function createConfigPane(
   ];
   for (const [row, text] of staticRows) {
     add(new Label({
+    overwriteRectangle: true,
       parent, zIndex: Z,
       rectangle: { column: 2 + offsetColumn, row: row + offsetRow, width: innerWidth, height: 1 },
       theme: { base: C.amberFaint },
-      text: new Signal(text),
+      text: new Computed(() => blanked.value ? " " : text),
     }));
   }
 
@@ -207,6 +212,7 @@ export function createConfigPane(
   for (let fi = 0; fi < CONFIG_FIELDS.length; fi++) {
     const fieldIndex = fi;
     add(new Label({
+    overwriteRectangle: true,
       parent, zIndex: Z,
       rectangle: {
         column: 2 + offsetColumn,
@@ -216,6 +222,7 @@ export function createConfigPane(
       },
       theme: { base: C.amberMuted },
       text: new Computed(() => {
+        if (blanked.value) return " ";
         const cfg = configData.value;
         const focused = phase.value !== "view" && focusedField.value === fieldIndex;
         const typing = typingField.value === fieldIndex;
@@ -232,10 +239,12 @@ export function createConfigPane(
 
   // Read-only: admin token
   add(new Label({
+    overwriteRectangle: true,
     parent, zIndex: Z,
     rectangle: { column: 2 + offsetColumn, row: 19 + offsetRow, width: innerWidth, height: 1 },
     theme: { base: C.amberFaint },
     text: new Computed(() => {
+      if (blanked.value) return " ";
       const cfg = configData.value;
       const token = cfg?.cluster?.adminToken;
       return `   admin token   ${token ? "[SET]" : "[NOT SET]"}`;
@@ -244,6 +253,7 @@ export function createConfigPane(
 
   // Status / error rows
   add(new Label({
+    overwriteRectangle: true,
     parent, zIndex: Z,
     rectangle: { column: 2 + offsetColumn, row: 21 + offsetRow, width: innerWidth, height: 1 },
     theme: { base: C.green },
@@ -251,6 +261,7 @@ export function createConfigPane(
   }));
 
   add(new Label({
+    overwriteRectangle: true,
     parent, zIndex: Z,
     rectangle: { column: 2 + offsetColumn, row: 22 + offsetRow, width: innerWidth, height: 1 },
     theme: { base: C.red },
@@ -264,12 +275,21 @@ export function createConfigPane(
   };
 
   const reload = async (file?: string): Promise<void> => {
+    blanked.value = false;
     const cfg = await loadGarageClusterConfig(file ?? configFile);
     configData.value = cfg;
     phase.value = "view";
     focusedField.value = 0;
     typingField.value = -1;
     editBuffer.value = "";
+    clearMessages();
+  };
+
+  // Call BEFORE setVisible(false). While components are still visible, this
+  // forces their TextObjects to write blank content to the canvas so stale
+  // config text doesn't bleed through onto other panes. Mirrors health.ts.
+  const clearDisplay = (): void => {
+    blanked.value = true;
     clearMessages();
   };
 
@@ -399,6 +419,7 @@ export function createConfigPane(
     setVisible,
     reload,
     handleKey,
+    clearDisplay,
     destroy: () => components.forEach((c) => c.destroy()),
   };
 }
