@@ -47,6 +47,7 @@ export async function runTUI(): Promise<void> {
   tui.dispatch();
 
   new Label({
+    overwriteRectangle: true,
     parent: tui,
     zIndex: 0,
     rectangle: { column: 0, row: 0, width, height: 1 },
@@ -146,13 +147,17 @@ export async function runTUI(): Promise<void> {
     onMount: async () => {
       healthPane.setVisible(false);
       validatePane.setVisible(false);
-      // Load data before making the pane visible. Without this, configData.value
-      // is still null when setVisible(true) fires, so deno_tui has nothing to
-      // draw and shows a blank canvas region.
-      await configPane.reload();
+      // Make visible BEFORE loading data. deno_tui pauses each Label's
+      // text-update Effect while hidden, and Effect.resume() does not replay
+      // updates that happened while paused — only a Signal change that occurs
+      // AFTER setVisible(true) will actually repaint. Loading first (the old
+      // order) mutated configData while every Label's effect was still
+      // paused, so the pane came back up permanently blank.
       configPane.setVisible(true);
+      await configPane.reload();
     },
     onHide: () => {
+      configPane.clearDisplay();
       configPane.setVisible(false);
     },
   });
@@ -167,6 +172,9 @@ export async function runTUI(): Promise<void> {
       }
     },
     onHide: () => {
+      if (!validatePane.isRunning()) {
+        validatePane.clearDisplay();
+      }
       validatePane.setVisible(false);
     },
   });
@@ -174,6 +182,7 @@ export async function runTUI(): Promise<void> {
   appState.mountInitial();
 
   new Label({
+    overwriteRectangle: true,
     parent: tui,
     zIndex: 0,
     rectangle: { column: 0, row: height - 1, width, height: 1 },

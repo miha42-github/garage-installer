@@ -18,12 +18,16 @@ import figlet from "npm:figlet@1.7.0";
 
 const VERSION = "1.0.0";
 
-function shouldRunLegacyCLI(): boolean {
-  if (Deno.env.get("GARAGE_USE_LEGACY_CLI") === "1") {
+// The deno_tui-based UI has known rendering reliability issues (panes that
+// render blank or with corrupted text after being hidden and re-shown), and
+// it has no bucket/key admin screen at all. The prompt-driven wizard below
+// is the default until those are resolved; opt into the TUI explicitly.
+function shouldRunTUI(): boolean {
+  if (Deno.env.get("GARAGE_USE_TUI") === "1") {
     return true;
   }
 
-  if (Deno.args.includes("--legacy-cli")) {
+  if (Deno.args.includes("--tui")) {
     return true;
   }
 
@@ -78,7 +82,9 @@ async function runLegacyCLI() {
 
 async function main() {
   try {
-    if (shouldRunLegacyCLI()) {
+    if (shouldRunTUI()) {
+      await runTUI();
+    } else {
       // TUI mode handles its own SIGINT via tui.dispatch(); only register
       // the legacy handler when running the prompt-driven wizard.
       Deno.addSignalListener("SIGINT", () => {
@@ -86,8 +92,6 @@ async function main() {
         Deno.exit(130);
       });
       await runLegacyCLI();
-    } else {
-      await runTUI();
     }
   } catch (error) {
     const err = error instanceof Error ? error : new Error(String(error));

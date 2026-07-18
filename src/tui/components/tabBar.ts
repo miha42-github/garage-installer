@@ -14,6 +14,7 @@ const LABELS: Record<UIMode, string> = {
 
 export function createTabBar(parent: Tui, mode: Signal<UIMode>, width: number): void {
   new Label({
+    overwriteRectangle: true,
     parent,
     zIndex: 0,
     rectangle: { column: 0, row: 1, width, height: 1 },

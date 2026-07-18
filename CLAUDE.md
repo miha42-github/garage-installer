@@ -16,8 +16,10 @@ deno task test          # Unit tests (services layer only)
 deno task compile       # Build binary for current platform
 deno task build-all     # Cross-compile Linux/macOS/Windows
 
-# Run with legacy CLI instead of TUI
-GARAGE_USE_LEGACY_CLI=1 deno task dev
+# Run the deno_tui screen instead of the default prompt-driven wizard.
+# The TUI has known rendering reliability bugs and no bucket/key admin
+# screen — only opt in if you're actively working on src/tui/.
+GARAGE_USE_TUI=1 deno task dev
 ```
 
 ---
@@ -65,8 +67,8 @@ src/
 
 ### Execution paths
 
-- **New (default):** `mod.ts → runTUI() → src/tui/main.ts → wizardAdapter → workflows`
-- **Legacy:** `mod.ts → Wizard class → workflows` (set `GARAGE_USE_LEGACY_CLI=1`)
+- **Default:** `mod.ts → Wizard class → workflows` — prompt-driven wizard (cliffy). Includes install, validate, health report, and bucket/key admin.
+- **TUI (opt-in, `GARAGE_USE_TUI=1`):** `mod.ts → runTUI() → src/tui/main.ts → wizardAdapter → workflows` — deno_tui screen covering config/validate/health only. Known rendering bugs (see git history on config.ts/validate.ts/health.ts); no bucket/key admin screen.
 
 ---
 
