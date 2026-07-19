@@ -9,6 +9,8 @@ dist/
 # Compiled binaries
 garage-installer
 garage-installer-*
+garage-tui/garage-tui
+garage-tui/garage-tui-*
 
 # Archives
 *.tar
