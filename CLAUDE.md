@@ -24,6 +24,20 @@ GARAGE_USE_TUI=1 deno task dev
 
 ---
 
+## garage-tui (companion status dashboard)
+
+`garage-tui/` is a **separate Go module**, not part of the Deno app above —
+a read-only, real-time monitoring dashboard (Bubble Tea) that runs
+alongside `deno task dev`, not instead of it. It exists because the
+deno_tui screen turned out to have unfixable-in-scope rendering
+reliability bugs; see [`NEW_TUI_PLAN.md`](NEW_TUI_PLAN.md) for why Go, and
+[`PHASE_1_GARAGE_INSTALLER.md`](PHASE_1_GARAGE_INSTALLER.md) for what
+Phase 1 covers (status/monitoring only — no config edits, no bucket/key
+mutation, no install/uninstall; those stay in the Deno wizard for now).
+See `garage-tui/README.md` for how to run and test it.
+
+---
+
 ## Architecture
 
 ```

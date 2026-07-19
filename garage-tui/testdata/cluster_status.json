@@ -1,0 +1,49 @@
+{
+  "layoutVersion": 1,
+  "nodes": [
+    {
+      "addr": "192.168.1.49:3901",
+      "dataPartition": {
+        "available": 1997124984832,
+        "total": 1999307276288
+      },
+      "draining": false,
+      "garageVersion": "v2.1.0",
+      "hostname": "cafe-1",
+      "id": "3aaac7ed3263b17b7a62fa0fef7fd92b67cb9ab35f49df4d8c5f0617a3b08dfa",
+      "isUp": true,
+      "lastSeenSecsAgo": 3,
+      "metadataPartition": {
+        "available": 1997124984832,
+        "total": 1999307276288
+      },
+      "role": {
+        "capacity": 200000000000,
+        "tags": [],
+        "zone": "zone2"
+      }
+    },
+    {
+      "addr": "192.168.1.23:3901",
+      "dataPartition": {
+        "available": 497377206272,
+        "total": 499558383616
+      },
+      "draining": false,
+      "garageVersion": "v2.1.0",
+      "hostname": "espresso-1",
+      "id": "b718c2aad1222abeae1660224c6a3575b1c70c5fd3812a45d49aa1b8c362ad10",
+      "isUp": true,
+      "lastSeenSecsAgo": null,
+      "metadataPartition": {
+        "available": 497377206272,
+        "total": 499558383616
+      },
+      "role": {
+        "capacity": 200000000000,
+        "tags": [],
+        "zone": "zone1"
+      }
+    }
+  ]
+}

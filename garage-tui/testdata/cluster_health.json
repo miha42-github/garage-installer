@@ -1,0 +1,10 @@
+{
+  "connectedNodes": 2,
+  "knownNodes": 2,
+  "partitions": 256,
+  "partitionsAllOk": 256,
+  "partitionsQuorum": 256,
+  "status": "healthy",
+  "storageNodes": 2,
+  "storageNodesUp": 2
+}

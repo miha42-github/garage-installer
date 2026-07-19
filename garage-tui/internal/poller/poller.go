@@ -1,0 +1,114 @@
+// Package poller fetches a full status Snapshot across both configured
+// nodes concurrently. See PHASE_1_GARAGE_INSTALLER.md §4's error-handling
+// philosophy: a failed fetch never blanks previously-good data — that's
+// enforced by the caller (internal/tui/update.go) merging Snapshot.Err
+// into the model rather than replacing the whole model, but this package
+// keeps NodeResult independent per node so one dead node can never mask
+// data successfully fetched from the other.
+package poller
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"time"
+
+	"garage-tui/internal/garage"
+)
+
+// NodeResult is the outcome of polling one configured node directly. SSH
+// or command failure on one node is normal, expected, and exactly the
+// signal this whole tool exists to surface — it is never treated as a
+// fatal error for the overall Snapshot.
+type NodeResult struct {
+	Alias string // the config.json node.host value, e.g. "espresso-1"
+	Err   error  // non-nil if this node itself could not be reached/queried
+}
+
+// Snapshot is one poll cycle's result. Cluster-wide data (Health, Buckets,
+// Keys) is fetched once from whichever configured node answers first —
+// they's cluster-wide RPCs, identical no matter which node answers them,
+// so fetching from every node would be redundant, not more correct.
+type Snapshot struct {
+	FetchedAt time.Time
+
+	NodeResults []NodeResult // one per configured node, SSH/command-level reachability
+	Status      *garage.ClusterStatus
+	Health      *garage.ClusterHealth
+	Buckets     []garage.Bucket
+	Keys        []garage.Key
+
+	// ClusterErr is set if NO configured node could answer the
+	// cluster-wide queries (Status/Health/Buckets/Keys are all nil in
+	// that case). Per-node SSH failures alone don't set this — only total
+	// failure across every node does.
+	ClusterErr error
+}
+
+// NodeSource is a per-node client capable of both a raw reachability probe
+// (JSONAPI via GetClusterStatus, used per-node) and the cluster-wide
+// queries. In production this is *garage.Client wrapping *sshexec.Client;
+// tests substitute fakes.
+type NodeSource interface {
+	GetClusterStatus(ctx context.Context) (*garage.ClusterStatus, error)
+	GetClusterHealth(ctx context.Context) (*garage.ClusterHealth, error)
+	ListBuckets(ctx context.Context) ([]garage.Bucket, error)
+	ListKeys(ctx context.Context) ([]garage.Key, error)
+}
+
+// Node pairs a configured node's alias with its client.
+type Node struct {
+	Alias  string
+	Source NodeSource
+}
+
+// Fetch polls every node concurrently. Per-node status queries always run
+// against every node (that's the per-node reachability signal); the
+// cluster-wide queries (Health/Buckets/Keys) run once, against the first
+// node that successfully answered GetClusterStatus in the concurrent pass
+// — reusing that result rather than querying GetClusterStatus a second
+// time on the same node.
+func Fetch(ctx context.Context, nodes []Node) Snapshot {
+	snap := Snapshot{FetchedAt: time.Now(), NodeResults: make([]NodeResult, len(nodes))}
+	statuses := make([]*garage.ClusterStatus, len(nodes))
+
+	var wg sync.WaitGroup
+	for i, n := range nodes {
+		wg.Add(1)
+		go func(i int, n Node) {
+			defer wg.Done()
+			status, err := n.Source.GetClusterStatus(ctx)
+			snap.NodeResults[i] = NodeResult{Alias: n.Alias, Err: err}
+			if err == nil {
+				statuses[i] = status
+			}
+		}(i, n)
+	}
+	wg.Wait()
+
+	for i, status := range statuses {
+		if status == nil {
+			continue
+		}
+		snap.Status = status
+		n := nodes[i]
+
+		// Best-effort: a node that answered GetClusterStatus but fails one
+		// of the other three still leaves the ones that succeeded
+		// populated, rather than discarding everything because of a
+		// partial failure on an otherwise-reachable node.
+		if health, err := n.Source.GetClusterHealth(ctx); err == nil {
+			snap.Health = health
+		}
+		if buckets, err := n.Source.ListBuckets(ctx); err == nil {
+			snap.Buckets = buckets
+		}
+		if keys, err := n.Source.ListKeys(ctx); err == nil {
+			snap.Keys = keys
+		}
+		return snap
+	}
+
+	snap.ClusterErr = fmt.Errorf("no configured node answered GetClusterStatus (%d node(s) tried)", len(nodes))
+	return snap
+}
