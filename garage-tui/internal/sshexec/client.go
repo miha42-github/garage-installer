@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/kevinburke/ssh_config"
@@ -207,11 +208,32 @@ func buildAuthMethods(identityFiles []string) ([]ssh.AuthMethod, error) {
 	return []ssh.AuthMethod{ssh.PublicKeys(signers...)}, nil
 }
 
-// JSONAPI runs `docker exec garage /garage json-api <verb>` and returns its
-// raw stdout. A hard timeout bounds the call so a dead node can't hang the
-// caller (PHASE_1_GARAGE_INSTALLER.md §5).
+// JSONAPI runs `docker exec garage /garage json-api <verb>` with no
+// payload and returns its raw stdout. A hard timeout bounds the call so a
+// dead node can't hang the caller (PHASE_1_GARAGE_INSTALLER.md §5).
 func (c *Client) JSONAPI(ctx context.Context, verb string) ([]byte, error) {
 	return c.Run(ctx, fmt.Sprintf("docker exec garage /garage json-api %s", verb))
+}
+
+// JSONAPIWithPayload runs `docker exec garage /garage json-api <verb>
+// <payload>` and returns its raw stdout. payload must already be valid
+// JSON (garage.Client is responsible for marshaling it — this layer just
+// transports bytes). The payload is shell-quoted before being placed in
+// the remote command string: Run sends a full command line to the
+// remote shell, and payload values ultimately come from user-typed
+// bucket/key names (Phase 2's create flows), so this has to be robust
+// against arbitrary characters, not just the trusted fixed strings
+// Phase 1 ever sent.
+func (c *Client) JSONAPIWithPayload(ctx context.Context, verb string, payload []byte) ([]byte, error) {
+	return c.Run(ctx, fmt.Sprintf("docker exec garage /garage json-api %s %s", verb, shellQuoteSingle(string(payload))))
+}
+
+// shellQuoteSingle wraps s in single quotes for safe inclusion in a POSIX
+// shell command line, escaping any literal single quotes it contains
+// using the standard '\” technique (close the quote, emit an escaped
+// quote, reopen the quote).
+func shellQuoteSingle(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // Run executes command on the remote host and returns combined stdout.

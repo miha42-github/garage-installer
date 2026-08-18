@@ -8,8 +8,8 @@ import (
 
 func TestTruncateErr_ShortErrorUnchanged(t *testing.T) {
 	err := errors.New("connection refused")
-	if got := truncateErr(err, 70); got != "connection refused" {
-		t.Errorf("truncateErr() = %q, want unchanged short error", got)
+	if got := TruncateErr(err, 70); got != "connection refused" {
+		t.Errorf("TruncateErr() = %q, want unchanged short error", got)
 	}
 }
 
@@ -19,23 +19,23 @@ func TestTruncateErr_LongErrorTruncatedToSingleLine(t *testing.T) {
 	// wrapping the remote command's Docker stderr.
 	err := errors.New(`GetClusterStatus: running "docker exec garage /garage json-api GetClusterStatus" on legacy-node-2.lan: Process exited with status 1 (stderr: Error response from daemon: container 1e7e93f16a62 is not running)`)
 
-	got := truncateErr(err, 70)
+	got := TruncateErr(err, 70)
 
 	if strings.Contains(got, "\n") {
-		t.Errorf("truncateErr() contains a newline, want a single line: %q", got)
+		t.Errorf("TruncateErr() contains a newline, want a single line: %q", got)
 	}
 	if len(got) > 70 {
-		t.Errorf("len(truncateErr()) = %d, want <= 70", len(got))
+		t.Errorf("len(TruncateErr()) = %d, want <= 70", len(got))
 	}
 	if !strings.HasSuffix(got, "…") {
-		t.Errorf("truncateErr() = %q, want it to end with an ellipsis marker", got)
+		t.Errorf("TruncateErr() = %q, want it to end with an ellipsis marker", got)
 	}
 }
 
 func TestTruncateErr_CollapsesEmbeddedNewlines(t *testing.T) {
 	err := errors.New("line one\nline two\n\nline three")
-	got := truncateErr(err, 100)
+	got := TruncateErr(err, 100)
 	if strings.Contains(got, "\n") {
-		t.Errorf("truncateErr() = %q, want embedded newlines collapsed", got)
+		t.Errorf("TruncateErr() = %q, want embedded newlines collapsed", got)
 	}
 }

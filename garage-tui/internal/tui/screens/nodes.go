@@ -42,7 +42,7 @@ func renderNodeCard(width int, r poller.NodeResult, gs garage.NodeStatus, sshOK 
 
 	if !sshOK {
 		b.WriteString("\n")
-		b.WriteString(style.Err.Render(fmt.Sprintf("  unreachable: %s", truncateErr(r.Err, 100))))
+		b.WriteString(style.Err.Render(fmt.Sprintf("  unreachable: %s", TruncateErr(r.Err, 100))))
 		return style.Panel.Width(width - 4).Render(b.String())
 	}
 
