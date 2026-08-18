@@ -94,3 +94,72 @@ type Key struct {
 	Expiration *time.Time `json:"expiration"`
 	Expired    bool       `json:"expired"`
 }
+
+// --- Phase 2: mutating operations ---
+//
+// Every request/response shape below was confirmed against Garage's
+// published OpenAPI v2 spec (https://garagehq.deuxfleurs.fr/api/garage-admin-v2.json)
+// and, where noted, against a real server's validation error for an
+// intentionally-incomplete payload — never by sending a "probably fine"
+// payload and seeing what happens (see PHASE_2_GARAGE_INSTALLER.md §0 for
+// why that's the one thing not to do here).
+
+// createBucketRequest is CreateBucket's request body. GlobalAlias is the
+// only field Phase 2 uses — Garage also supports LocalAlias (a
+// key-scoped, non-global alias) and creating a bucket with no alias at
+// all, neither of which Phase 2 exposes (PHASE_2_GARAGE_INSTALLER.md §1
+// non-goals).
+type createBucketRequest struct {
+	GlobalAlias *string `json:"globalAlias"`
+}
+
+// deleteRequest is DeleteBucket's and DeleteKey's shared request shape —
+// both take exactly one field, confirmed via each endpoint's own
+// "missing field `id`" validation error.
+type deleteRequest struct {
+	ID string `json:"id"`
+}
+
+// createKeyRequest is CreateKey's request body (Garage's OpenAPI spec
+// names the schema UpdateKeyRequestBody and reuses it for creation).
+// Phase 2 only sets Name — expiration and the key-level createBucket
+// permission are both out of scope (PHASE_2_GARAGE_INSTALLER.md §1).
+type createKeyRequest struct {
+	Name string `json:"name"`
+}
+
+// CreatedKey is CreateKey's response. SecretAccessKey is populated only
+// on this call and on GetKeyInfo with show_secret=true — ListKeys never
+// includes it. Note the field name split from Key.ID: this response uses
+// "accessKeyId" where ListKeys uses "id" for the same value — a real
+// inconsistency in Garage's own API across endpoints, not a typo here.
+type CreatedKey struct {
+	AccessKeyID     string    `json:"accessKeyId"`
+	Name            string    `json:"name"`
+	Created         time.Time `json:"created"`
+	SecretAccessKey string    `json:"secretAccessKey"`
+}
+
+// BucketKeyPermission is the set of permission flags AllowBucketKey and
+// DenyBucketKey operate on.
+//
+// Garage's own docs carry a disclaimer on both endpoints for a reason:
+// these are NOT "set permissions to exactly this state" calls. A `true`
+// flag is acted on (activated by Allow, deactivated by Deny); a `false`
+// flag means "leave this permission's current value alone" — it does
+// NOT mean "deactivate." To revoke read access, call
+// DenyBucketKey(..., BucketKeyPermission{Read: true}) — calling
+// AllowBucketKey(..., BucketKeyPermission{Read: false}) is a silent no-op.
+type BucketKeyPermission struct {
+	Read  bool `json:"read"`
+	Write bool `json:"write"`
+	Owner bool `json:"owner"`
+}
+
+// bucketKeyPermChangeRequest is AllowBucketKey's and DenyBucketKey's
+// shared request shape.
+type bucketKeyPermChangeRequest struct {
+	BucketID    string              `json:"bucketId"`
+	AccessKeyID string              `json:"accessKeyId"`
+	Permissions BucketKeyPermission `json:"permissions"`
+}

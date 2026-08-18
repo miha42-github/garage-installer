@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -11,13 +12,34 @@ import (
 // fakeRunner serves canned bytes per verb, recorded from testdata/*.json —
 // the real GetClusterStatus/GetClusterHealth/ListBuckets/ListKeys output
 // captured against a live v2.1.0 cluster this session (see
-// PHASE_1_GARAGE_INSTALLER.md §1), except where noted otherwise.
+// PHASE_1_GARAGE_INSTALLER.md §1), except where noted otherwise. For
+// mutating (payload-carrying) verbs, receivedPayloads records what was
+// actually sent so Phase 2 tests can assert on request shape, not just
+// response handling — see TestCreateBucket_SendsGlobalAliasNotEmptyPayload
+// for why that specifically matters here.
 type fakeRunner struct {
 	responses map[string][]byte
 	errors    map[string]error
+
+	receivedPayloads map[string][]byte
 }
 
 func (f *fakeRunner) JSONAPI(_ context.Context, verb string) ([]byte, error) {
+	if err, ok := f.errors[verb]; ok {
+		return nil, err
+	}
+	if data, ok := f.responses[verb]; ok {
+		return data, nil
+	}
+	return nil, nil
+}
+
+func (f *fakeRunner) JSONAPIWithPayload(_ context.Context, verb string, payload []byte) ([]byte, error) {
+	if f.receivedPayloads == nil {
+		f.receivedPayloads = map[string][]byte{}
+	}
+	f.receivedPayloads[verb] = payload
+
 	if err, ok := f.errors[verb]; ok {
 		return nil, err
 	}
@@ -216,5 +238,247 @@ func TestCall_MalformedJSON(t *testing.T) {
 	_, err := client.GetClusterStatus(context.Background())
 	if err == nil {
 		t.Fatal("GetClusterStatus() error = nil, want non-nil for malformed JSON")
+	}
+}
+
+// --- Phase 2: mutating operations ---
+//
+// These tests assert on the ACTUAL REQUEST SHAPE sent (via
+// fakeRunner.receivedPayloads), not just how the client handles a canned
+// response. That's deliberate: PHASE_2_GARAGE_INSTALLER.md §0 happened
+// because nobody had a test — automated or otherwise — that would have
+// caught "this call sends `{}`" before it reached a real server. A test
+// that only feeds in a canned response and checks the parsed result
+// can't catch that class of bug; only inspecting the outgoing bytes can.
+
+func TestCreateBucket_SendsGlobalAliasNotEmptyPayload(t *testing.T) {
+	runner := &fakeRunner{responses: map[string][]byte{
+		"CreateBucket": []byte(`{"id":"newbucketid","created":"2026-01-01T00:00:00Z","globalAliases":["my-bucket"],"localAliases":[]}`),
+	}}
+	client := New(runner)
+
+	bucket, err := client.CreateBucket(context.Background(), "my-bucket")
+	if err != nil {
+		t.Fatalf("CreateBucket() error = %v", err)
+	}
+	if bucket.ID != "newbucketid" {
+		t.Errorf("bucket.ID = %q, want newbucketid", bucket.ID)
+	}
+
+	got := string(runner.receivedPayloads["CreateBucket"])
+	want := `{"globalAlias":"my-bucket"}`
+	if got != want {
+		t.Errorf("CreateBucket sent payload %s, want %s", got, want)
+	}
+}
+
+func TestCreateBucket_RejectsEmptyAliasWithoutCallingRunner(t *testing.T) {
+	for _, alias := range []string{"", "   ", "\t\n"} {
+		runner := &fakeRunner{}
+		client := New(runner)
+
+		_, err := client.CreateBucket(context.Background(), alias)
+		if err == nil {
+			t.Errorf("CreateBucket(%q) error = nil, want non-nil", alias)
+		}
+		if runner.receivedPayloads != nil {
+			t.Errorf("CreateBucket(%q): Runner was called, want it never reached for a blank alias — this is the exact class of mistake PHASE_2_GARAGE_INSTALLER.md §0 describes", alias)
+		}
+	}
+}
+
+func TestCreateBucket_RejectsInvalidS3NameWithoutCallingRunner(t *testing.T) {
+	// "test_bucket" (underscore) is the exact name that produced a raw,
+	// multi-line Garage 400 in production use — catching it locally,
+	// fast, before ever opening an SSH connection, is the whole point.
+	cases := []string{
+		"test_bucket",    // underscore
+		"Test-Bucket",    // uppercase
+		"ab",             // too short (< 3 chars)
+		"-leading-dash",  // must start with letter/digit
+		"trailing-dash-", // must end with letter/digit
+		"has a space",
+	}
+	for _, alias := range cases {
+		t.Run(alias, func(t *testing.T) {
+			runner := &fakeRunner{}
+			client := New(runner)
+
+			_, err := client.CreateBucket(context.Background(), alias)
+			if err == nil {
+				t.Fatalf("CreateBucket(%q) error = nil, want non-nil", alias)
+			}
+			if !strings.Contains(err.Error(), "invalid bucket name") {
+				t.Errorf("CreateBucket(%q) error = %q, want it to explain the naming rule", alias, err.Error())
+			}
+			if runner.receivedPayloads != nil {
+				t.Errorf("CreateBucket(%q): Runner was called for an invalid name, want a local rejection instead of a round trip", alias)
+			}
+		})
+	}
+}
+
+func TestCreateBucket_AcceptsValidS3Names(t *testing.T) {
+	for _, alias := range []string{"a-b", "abc", "my-bucket-123", "my.bucket.name", strings.Repeat("a", 63)} {
+		t.Run(alias, func(t *testing.T) {
+			runner := &fakeRunner{responses: map[string][]byte{
+				"CreateBucket": []byte(`{"id":"x","created":"2026-01-01T00:00:00Z","globalAliases":[],"localAliases":[]}`),
+			}}
+			client := New(runner)
+
+			if _, err := client.CreateBucket(context.Background(), alias); err != nil {
+				t.Errorf("CreateBucket(%q) error = %v, want a valid name to be accepted", alias, err)
+			}
+		})
+	}
+}
+
+func TestDeleteBucket_SendsID(t *testing.T) {
+	runner := &fakeRunner{responses: map[string][]byte{"DeleteBucket": []byte("null")}}
+	client := New(runner)
+
+	if err := client.DeleteBucket(context.Background(), "bucket123"); err != nil {
+		t.Fatalf("DeleteBucket() error = %v", err)
+	}
+
+	got := string(runner.receivedPayloads["DeleteBucket"])
+	want := `{"id":"bucket123"}`
+	if got != want {
+		t.Errorf("DeleteBucket sent payload %s, want %s", got, want)
+	}
+}
+
+func TestDeleteBucket_RejectsEmptyIDWithoutCallingRunner(t *testing.T) {
+	runner := &fakeRunner{}
+	client := New(runner)
+
+	if err := client.DeleteBucket(context.Background(), ""); err == nil {
+		t.Fatal("DeleteBucket(\"\") error = nil, want non-nil")
+	}
+	if runner.receivedPayloads != nil {
+		t.Error("DeleteBucket(\"\"): Runner was called, want it never reached")
+	}
+}
+
+func TestCreateKey_SendsNameAndParsesSecret(t *testing.T) {
+	runner := &fakeRunner{responses: map[string][]byte{
+		"CreateKey": []byte(`{"accessKeyId":"GKnewkey123","name":"my-key","created":"2026-01-01T00:00:00Z","secretAccessKey":"supersecretvalue"}`),
+	}}
+	client := New(runner)
+
+	key, err := client.CreateKey(context.Background(), "my-key")
+	if err != nil {
+		t.Fatalf("CreateKey() error = %v", err)
+	}
+	if key.AccessKeyID != "GKnewkey123" {
+		t.Errorf("AccessKeyID = %q, want GKnewkey123", key.AccessKeyID)
+	}
+	if key.SecretAccessKey != "supersecretvalue" {
+		t.Errorf("SecretAccessKey = %q, want supersecretvalue", key.SecretAccessKey)
+	}
+
+	got := string(runner.receivedPayloads["CreateKey"])
+	want := `{"name":"my-key"}`
+	if got != want {
+		t.Errorf("CreateKey sent payload %s, want %s", got, want)
+	}
+}
+
+func TestCreateKey_RejectsEmptyNameWithoutCallingRunner(t *testing.T) {
+	runner := &fakeRunner{}
+	client := New(runner)
+
+	if _, err := client.CreateKey(context.Background(), ""); err == nil {
+		t.Fatal("CreateKey(\"\") error = nil, want non-nil")
+	}
+	if runner.receivedPayloads != nil {
+		t.Error("CreateKey(\"\"): Runner was called, want it never reached — this is exactly the accidental \"Unnamed key\" creation from PHASE_2_GARAGE_INSTALLER.md §0")
+	}
+}
+
+func TestDeleteKey_SendsID(t *testing.T) {
+	runner := &fakeRunner{responses: map[string][]byte{"DeleteKey": []byte("null")}}
+	client := New(runner)
+
+	if err := client.DeleteKey(context.Background(), "GKabc123"); err != nil {
+		t.Fatalf("DeleteKey() error = %v", err)
+	}
+
+	got := string(runner.receivedPayloads["DeleteKey"])
+	want := `{"id":"GKabc123"}`
+	if got != want {
+		t.Errorf("DeleteKey sent payload %s, want %s", got, want)
+	}
+}
+
+func TestAllowBucketKey_SendsFullShape(t *testing.T) {
+	runner := &fakeRunner{responses: map[string][]byte{"AllowBucketKey": []byte("null")}}
+	client := New(runner)
+
+	perm := BucketKeyPermission{Read: true, Write: true, Owner: false}
+	if err := client.AllowBucketKey(context.Background(), "bucket123", "GKkey456", perm); err != nil {
+		t.Fatalf("AllowBucketKey() error = %v", err)
+	}
+
+	got := string(runner.receivedPayloads["AllowBucketKey"])
+	want := `{"bucketId":"bucket123","accessKeyId":"GKkey456","permissions":{"read":true,"write":true,"owner":false}}`
+	if got != want {
+		t.Errorf("AllowBucketKey sent payload %s, want %s", got, want)
+	}
+}
+
+func TestDenyBucketKey_SendsFullShape(t *testing.T) {
+	runner := &fakeRunner{responses: map[string][]byte{"DenyBucketKey": []byte("null")}}
+	client := New(runner)
+
+	// Revoking read access: per BucketKeyPermission's doc comment, this
+	// must go through DenyBucketKey with Read:true (deactivate read) —
+	// NOT AllowBucketKey with Read:false (which would be a silent no-op).
+	perm := BucketKeyPermission{Read: true}
+	if err := client.DenyBucketKey(context.Background(), "bucket123", "GKkey456", perm); err != nil {
+		t.Fatalf("DenyBucketKey() error = %v", err)
+	}
+
+	got := string(runner.receivedPayloads["DenyBucketKey"])
+	want := `{"bucketId":"bucket123","accessKeyId":"GKkey456","permissions":{"read":true,"write":false,"owner":false}}`
+	if got != want {
+		t.Errorf("DenyBucketKey sent payload %s, want %s", got, want)
+	}
+}
+
+func TestAllowDenyBucketKey_RejectEmptyIDsWithoutCallingRunner(t *testing.T) {
+	perm := BucketKeyPermission{Read: true}
+
+	cases := []struct {
+		name     string
+		bucketID string
+		keyID    string
+	}{
+		{"empty bucketID", "", "GKkey456"},
+		{"empty keyID", "bucket123", ""},
+		{"both empty", "", ""},
+	}
+
+	for _, tc := range cases {
+		t.Run("Allow/"+tc.name, func(t *testing.T) {
+			runner := &fakeRunner{}
+			client := New(runner)
+			if err := client.AllowBucketKey(context.Background(), tc.bucketID, tc.keyID, perm); err == nil {
+				t.Error("error = nil, want non-nil")
+			}
+			if runner.receivedPayloads != nil {
+				t.Error("Runner was called, want it never reached")
+			}
+		})
+		t.Run("Deny/"+tc.name, func(t *testing.T) {
+			runner := &fakeRunner{}
+			client := New(runner)
+			if err := client.DenyBucketKey(context.Background(), tc.bucketID, tc.keyID, perm); err == nil {
+				t.Error("error = nil, want non-nil")
+			}
+			if runner.receivedPayloads != nil {
+				t.Error("Runner was called, want it never reached")
+			}
+		})
 	}
 }

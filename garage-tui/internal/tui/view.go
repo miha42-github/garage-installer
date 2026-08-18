@@ -30,9 +30,9 @@ func (m Model) View() tea.View {
 
 	header := style.Header.Width(width).Render(" GARAGE TUI · status dashboard ")
 	tabBar := renderTabBar(width, m.activeTab)
-	body := m.renderActiveTab(width)
+	body := m.renderBody(width)
 	eventLog := renderEventLog(width, m.events)
-	footer := style.Footer.Width(width).Render(fmt.Sprintf(" [q] quit  [tab] switch  [1-4] jump · refresh every %s ", m.interval))
+	footer := style.Footer.Width(width).Render(m.footerHint())
 
 	content := lipgloss.JoinVertical(lipgloss.Left, header, tabBar, body, eventLog, footer)
 
@@ -41,14 +41,42 @@ func (m Model) View() tea.View {
 	return v
 }
 
+// footerHint changes while a dialog is open: [q]/[tab]/[1-4] are all
+// suspended then (handleDialogKey captures every key first), so showing
+// their hints would be actively misleading — e.g. typing "q" as part of
+// a bucket name must not look like it's about to quit.
+func (m Model) footerHint() string {
+	if m.dialog != dialogNone {
+		return " dialog open — [Enter] confirm  [Esc] cancel "
+	}
+	return fmt.Sprintf(" [q] quit  [tab] switch  [1-4] jump · refresh every %s ", m.interval)
+}
+
+// renderBody returns the active dialog's view when one is open, otherwise
+// the active tab's content. A dialog fully replaces the tab body (rather
+// than overlaying it) — this codebase has no compositing/z-index system
+// (Phase 1 deliberately avoided reproducing deno_tui's, which is exactly
+// what caused its cross-pane bleed bug), so "replace, don't overlay" is
+// the simple, robust choice: there's nothing to composite correctly.
+func (m Model) renderBody(width int) string {
+	switch m.dialog {
+	case dialogConfirm:
+		return m.confirm.View(width)
+	case dialogSecret:
+		return m.secret.View(width)
+	default:
+		return m.renderActiveTab(width)
+	}
+}
+
 func (m Model) renderActiveTab(width int) string {
 	switch m.activeTab {
 	case tabNodes:
 		return screens.Nodes(width, m.snapshot, m.hasSnapshot)
 	case tabBuckets:
-		return screens.Buckets(width, m.snapshot, m.hasSnapshot)
+		return screens.Buckets(width, m.snapshot, m.hasSnapshot, m.selectedBucket)
 	case tabKeys:
-		return screens.Keys(width, m.snapshot, m.hasSnapshot)
+		return screens.Keys(width, m.snapshot, m.hasSnapshot, m.selectedKey)
 	default:
 		return screens.Overview(width, m.snapshot, m.hasSnapshot, m.lastGoodAt, time.Now())
 	}

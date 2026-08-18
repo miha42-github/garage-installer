@@ -76,7 +76,7 @@ func writeNodeReachability(b *strings.Builder, snap poller.Snapshot) {
 		b.WriteString(fmt.Sprintf(" %-12s", r.Alias))
 		switch {
 		case !sshOK:
-			b.WriteString(style.Err.Render(fmt.Sprintf("  %s", truncateErr(r.Err, 70))))
+			b.WriteString(style.Err.Render(fmt.Sprintf("  %s", TruncateErr(r.Err, 70))))
 		case snap.Status != nil:
 			if isUp, ok := statusByHostname[r.Alias]; ok {
 				b.WriteString(style.Dim.Render("  garage: "))
@@ -87,7 +87,7 @@ func writeNodeReachability(b *strings.Builder, snap poller.Snapshot) {
 	}
 }
 
-// truncateErr renders err as a single line capped at max characters. Real
+// TruncateErr renders err as a single line capped at max characters. Real
 // SSH/docker errors here can be long, multi-clause, and occasionally
 // contain the remote command's stderr verbatim (see
 // PHASE_1_GARAGE_INSTALLER.md's live degrade test, which hit exactly
@@ -95,7 +95,7 @@ func writeNodeReachability(b *strings.Builder, snap poller.Snapshot) {
 // wrapped across several lines and pushed the rest of the panel around).
 // Truncating the string itself — rather than relying on the panel's width
 // wrapping — guarantees a single line regardless of terminal width.
-func truncateErr(err error, max int) string {
+func TruncateErr(err error, max int) string {
 	const ellipsis = "…"
 	s := strings.Join(strings.Fields(err.Error()), " ") // collapse embedded newlines/repeated whitespace
 	if len(s) <= max {

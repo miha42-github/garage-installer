@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"net"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -206,5 +207,77 @@ func TestRun_NotConnected(t *testing.T) {
 	_, err := client.Run(context.Background(), "docker exec garage /garage json-api GetClusterStatus")
 	if err == nil {
 		t.Fatal("Run() error = nil, want error for a Client with no underlying connection")
+	}
+}
+
+// TestShellQuoteSingle_RoundTripsThroughARealShell is the test that
+// matters here: for arbitrary bytes (not just the ASCII-safe strings a
+// hand-written test would default to), shellQuoteSingle's output must
+// survive being parsed by an actual POSIX shell and come back unchanged.
+// The real shell is the oracle — a second hand-rolled parser in this test
+// could share the same bugs as the implementation and prove nothing.
+func TestShellQuoteSingle_RoundTripsThroughARealShell(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh on PATH")
+	}
+
+	cases := []string{
+		"simple-bucket",
+		"bucket with spaces",
+		"bucket'with'quotes",
+		`bucket"with"doublequotes`,
+		"bucket\nwith\nnewlines",
+		"bucket$(rm -rf /)with-injection-attempt",
+		"bucket;echo pwned;",
+		"bucket`backtick`",
+		`bucket\with\backslashes`,
+		"",
+		"'",
+		"''''",
+	}
+
+	for _, s := range cases {
+		t.Run(s, func(t *testing.T) {
+			quoted := shellQuoteSingle(s)
+			out, err := exec.Command("sh", "-c", "printf '%s' "+quoted).Output()
+			if err != nil {
+				t.Fatalf("sh -c failed on shellQuoteSingle(%q) = %s: %v", s, quoted, err)
+			}
+			if string(out) != s {
+				t.Errorf("round-trip mismatch:\n  input:    %q\n  quoted:   %s\n  got back: %q", s, quoted, out)
+			}
+		})
+	}
+}
+
+// TestJSONAPIWithPayload_BuildsCorrectCommand confirms the assembled
+// command has the verb and the shell-quoted payload as the trailing
+// argument, using the fake SSH server from above (JSONAPI's tests) rather
+// than a real shell — shellQuoteSingle's own correctness is covered
+// separately above.
+func TestJSONAPIWithPayload_BuildsCorrectCommand(t *testing.T) {
+	var receivedCmd string
+	srv := startTestServer(t, func(cmd string) (string, string, uint32) {
+		receivedCmd = cmd
+		return `{"id":"abc123"}`, "", 0
+	})
+	client := dialTestClient(t, srv)
+
+	payload := []byte(`{"globalAlias":"my-bucket"}`)
+	out, err := client.JSONAPIWithPayload(context.Background(), "CreateBucket", payload)
+	if err != nil {
+		t.Fatalf("JSONAPIWithPayload() error = %v", err)
+	}
+	if string(out) != `{"id":"abc123"}` {
+		t.Errorf("JSONAPIWithPayload() = %q, want the server's response", out)
+	}
+
+	wantPrefix := "docker exec garage /garage json-api CreateBucket "
+	if !strings.HasPrefix(receivedCmd, wantPrefix) {
+		t.Errorf("command = %q, want prefix %q", receivedCmd, wantPrefix)
+	}
+	wantSuffix := shellQuoteSingle(string(payload))
+	if !strings.HasSuffix(receivedCmd, wantSuffix) {
+		t.Errorf("command = %q, want suffix %q", receivedCmd, wantSuffix)
 	}
 }
