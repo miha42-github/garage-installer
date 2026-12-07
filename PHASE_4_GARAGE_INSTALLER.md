@@ -1,6 +1,6 @@
 # Phase 4 Plan — Monitoring v2 (Prometheus + host stats, htop/macmon-style)
 
-**Status:** draft for review (2026-12-07). Nothing here is implemented yet.
+**Status:** M1 done (2026-12-07): `internal/metrics` and its findings (§10). M2–M6 not started.
 
 Phase 1 gave `garage-tui` a status dashboard built on the admin API: node
 up/down, health, partitions, buckets and keys. That answers *"is it up?"*.
@@ -35,9 +35,8 @@ table below were present.
 - **Series appear only once they're used.** Only GetObject, PutObject and
   DeleteObject existed, the endpoints the smoke test used. `api_s3_error_counter`
   and the `block_bytes_*` metrics were **absent**: no errors had happened yet,
-  and the byte counters are either created lazily or not exported in v2.6.
-  The UI must treat "no series" as **"– (no data yet)"**, never as 0, and
-  M1 has to confirm which of the two applies to the byte counters.
+  and the byte counters are created on first use (confirmed in M1, §10).
+  The UI must treat "no series" as **"– (no data yet)"**, never as 0.
 - **There is no host data.** Garage doesn't export CPU, memory, network or
   disk I/O. To get the htop half of the screen we must collect host stats
   ourselves (§3.2).
@@ -48,9 +47,8 @@ table below were present.
   that goes down means Garage restarted: show a "restarted" event and reset
   the history for that node.
 - **Token:** clusters installed by garage-tui have `metrics_token` in their
-  cluster file. For the legacy espresso-1/cafe-1 cluster, M1 must check
-  whether the token is set and whether `/metrics` is open without one. We only
-  ever *read* `config.json`.
+  cluster file. The legacy espresso-1/cafe-1 cluster has none, and its
+  `/metrics` is open without one (§10). We only ever *read* `config.json`.
 
 ### 1.2 Design ideas taken from htop 3.5 and macmon
 
@@ -286,6 +284,73 @@ garage-tui/internal/
 
 ---
 
-## 10. M1 findings
+## 10. M1 findings (2026-12-07)
 
-*(to be filled in)*
+**Built.** `garage-tui/internal/metrics`:
+- `Parse`: text format, histograms folded into their family, label escapes, `+Inf`.
+- `Sample.Value`, `Sum`, `Has`, `LabelValues`, `Histogram`.
+- `Histogram.Sub` and `Quantile` (Prometheus `histogram_quantile` interpolation), `Mean`.
+- `Rate`, which handles restarts and series created between scrapes.
+- `Fetch` over the SSH tunnel.
+
+Golden tests use two real scrapes with node IDs scrubbed:
+`testdata/garage-v2.6.0-single.txt` (linux-node) and
+`testdata/garage-v2.1.0-dual.txt` (espresso-1).
+
+`install.WithScratchBucket` was split out of the install smoke test so the
+load check can reuse it. `TestLiveMetricsLoad`
+(`GARAGE_TUI_LIVE_CLUSTER=linux-node`) writes, reads and deletes 3×2 MiB
+random objects plus one request for a missing object, then reports the
+metrics.
+
+**Findings.**
+
+1. **Series are created on first use, confirmed.** Before the load,
+   linux-node had no `api_s3_error_counter`, `block_bytes_read`,
+   `block_bytes_written`, `block_read_duration` or `block_write_duration`.
+   All five appeared after it. Garage's source (v2.6.0
+   `src/block/metrics.rs`, `src/api/common/generic_server.rs`,
+   `src/rpc/metrics.rs`) also defines `block_resync_counter`,
+   `block_resync_error_counter`, `block_resync_duration`,
+   `block_resync_send/recv_counter`, `block_read_semaphore_timeouts`,
+   `block_delete_counter`, `block_corruption_counter`,
+   `rpc_timeout_counter`, `rpc_netapp_error_counter` and
+   `rpc_garage_error_counter`. All of them only appear once they happen.
+   The UI keeps one list of known names, so it can say "none yet" instead
+   of "unknown metric".
+2. **The install smoke test writes no blocks.** Its object is small, so
+   Garage stores it inline in metadata, and the block counters stay absent
+   after a fresh install. That is normal.
+3. **Identical blocks are deduplicated.** Writing the same 4 MiB five times
+   added only 4 MiB to `block_bytes_written`. The disk tile must say "disk
+   writes", not "data uploaded". S3 upload volume isn't exported, so we
+   don't claim it.
+4. **v2.1.0 and v2.6.0 use the same names.** espresso-1 (v2.1.0) has 46
+   families and linux-node (v2.6.0) has 42. Every difference comes from
+   usage, not from renames: espresso-1 has multipart, resync, sync and
+   delete activity. The one exception is `target_info`, which is new in
+   v2.6. One parser serves both.
+5. **The legacy cluster's `/metrics` is open.** espresso-1's `garage.toml`
+   has no `metrics_token`, and `/metrics` returns 200 without a token.
+   Metrics hold no secrets, but this is worth closing during the
+   espresso/cafe upgrade: add `metrics_token`, then put the token in
+   `config.json`. Until then the monitor scrapes it without a token.
+   v2.1.0 also counts its own `/metrics` hits as an admin API endpoint;
+   v2.6.0 doesn't.
+6. **Garage's view of a node is separate from our SSH view.**
+   `cluster_layout_node_connected{id=…}` and `rpc_duration{from,to}` from
+   espresso-1 show cafe-1 connected, with RPC latency to it, while SSH from
+   this Mac to cafe-1 times out. The NODES card for cafe-1 can show both:
+   "SSH ✖ · Garage ● connected, RPC p95 ~3 ms via espresso-1".
+7. **Uploads through the SSH tunnel are slow.** PutObject of 2 MiB took
+   about 2.5–4.7 s over Tailscale, roughly 0.5–1 MB/s. That is the tunnel,
+   not Garage. Load checks should use small objects, and the UI must not
+   present tunnel speed as cluster speed.
+8. **Histogram buckets** run from 1 ms to 100 s (34 bounds) on both
+   versions, so a percentile is accurate to its bucket, e.g. "p95 ~5 ms".
+   It's shown with `~` as planned.
+
+**Consequences for M2+:**
+- `Fetch` takes an optional token: the cluster file's `metricsToken`, else none.
+- A 401 is reported as "metrics token missing or wrong".
+- NODES gets a "Garage view" line built from finding 6.
