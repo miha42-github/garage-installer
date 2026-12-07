@@ -1,0 +1,1 @@
+{"serverVersion":"29.10.1","osType":"linux","architecture":"x86_64","securityOptions":["name=apparmor,profile=default","name=seccomp,profile=builtin","name=cgroupns"],"operatingSystem":"Ubuntu 24.04.5 LTS"}

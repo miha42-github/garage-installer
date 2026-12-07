@@ -45,11 +45,9 @@ func Buckets(width int, snap poller.Snapshot, hasSnapshot bool, selected int) st
 		if len(alias) > aliasWidth {
 			alias = alias[:aliasWidth-1] + "…"
 		}
-		cursor := "  "
-		line := fmt.Sprintf("%s %-*s %-24s %s", cursor, aliasWidth, alias, id, bucket.Created.Format("2006-01-02 15:04"))
+		line := fmt.Sprintf("   %-*s %-24s %s", aliasWidth, alias, id, bucket.Created.Format("2006-01-02 15:04"))
 		if i == selected {
-			line = fmt.Sprintf("%s %-*s %-24s %s", "▸", aliasWidth, alias, id, bucket.Created.Format("2006-01-02 15:04"))
-			line = style.Title.Render(line)
+			line = style.SelectRow(line, width-8)
 		}
 		b.WriteString(line)
 		b.WriteString("\n")

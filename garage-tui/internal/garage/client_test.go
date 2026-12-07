@@ -482,3 +482,38 @@ func TestAllowDenyBucketKey_RejectEmptyIDsWithoutCallingRunner(t *testing.T) {
 		})
 	}
 }
+
+func TestLayoutRequestShapes(t *testing.T) {
+	r := &fakeRunner{responses: map[string][]byte{"UpdateClusterLayout": []byte(`{"version":0,"roles":[],"stagedRoleChanges":[]}`)}}
+	c := New(r)
+	if _, err := c.AssignRole(context.Background(), "abc", "dc1", 100<<30); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(r.receivedPayloads["UpdateClusterLayout"]); got != `{"roles":[{"id":"abc","zone":"dc1","capacity":107374182400,"tags":[]}]}` {
+		t.Errorf("UpdateClusterLayout payload = %s", got)
+	}
+	if err := c.ApplyClusterLayout(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(r.receivedPayloads["ApplyClusterLayout"]); got != `{"version":1}` {
+		t.Errorf("ApplyClusterLayout payload = %s", got)
+	}
+}
+
+func TestLayoutGuards(t *testing.T) {
+	r := &fakeRunner{}
+	c := New(r)
+	for _, err := range []error{
+		func() error { _, e := c.AssignRole(context.Background(), "", "dc1", 1); return e }(),
+		func() error { _, e := c.AssignRole(context.Background(), "abc", " ", 1); return e }(),
+		func() error { _, e := c.AssignRole(context.Background(), "abc", "dc1", 0); return e }(),
+		c.ApplyClusterLayout(context.Background(), 0),
+	} {
+		if err == nil {
+			t.Error("guard didn't reject")
+		}
+	}
+	if len(r.receivedPayloads) != 0 {
+		t.Errorf("payloads reached the runner: %v", r.receivedPayloads)
+	}
+}

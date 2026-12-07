@@ -1,0 +1,2 @@
+Filesystem     1024-blocks    Used  Available Capacity Mounted on
+/dev/sdb        2049245184 1535384 1753948712       1% /home

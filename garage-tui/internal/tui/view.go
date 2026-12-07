@@ -29,16 +29,35 @@ func (m Model) View() tea.View {
 	}
 
 	header := style.Header.Width(width).Render(" GARAGE TUI · status dashboard ")
-	tabBar := renderTabBar(width, m.activeTab)
-	body := m.renderBody(width)
-	eventLog := renderEventLog(width, m.events)
 	footer := style.Footer.Width(width).Render(m.footerHint())
 
-	content := lipgloss.JoinVertical(lipgloss.Left, header, tabBar, body, eventLog, footer)
+	content := lipgloss.JoinVertical(lipgloss.Left, header, m.Content(width), footer)
 
 	v := tea.NewView(content)
 	v.AltScreen = true
 	return v
+}
+
+// Content is everything between the header and footer: tab bar, active
+// tab (or dialog) and event log. The shell renders this inside its own
+// frame.
+func (m Model) Content(width int) string {
+	return lipgloss.JoinVertical(lipgloss.Left, renderTabBar(width, m.visibleTabs(), m.activeTab), m.renderBody(width), renderEventLog(width, m.events))
+}
+
+// Hint is the key help for the shell's footer.
+func (m Model) Hint() string {
+	if m.dialog != dialogNone {
+		return "dialog open: [enter] confirm  [esc] cancel"
+	}
+	extra := ""
+	switch m.activeTab {
+	case tabBuckets:
+		extra = "  [↑↓] select  [c] create  [d] delete  [u] new bucket user"
+	case tabKeys:
+		extra = "  [↑↓] select  [c] create  [d] delete  [g] grant  [r] revoke"
+	}
+	return fmt.Sprintf("[←→/tab] tab%s  [esc] menu · refresh %s", extra, m.interval)
 }
 
 // footerHint changes while a dialog is open: [q]/[tab]/[1-4] are all
@@ -82,12 +101,12 @@ func (m Model) renderActiveTab(width int) string {
 	}
 }
 
-func renderTabBar(width int, active tab) string {
+func renderTabBar(width int, tabs []tab, active tab) string {
 	var rendered []string
-	for i, t := range tabOrder {
+	for i, t := range tabs {
 		label := fmt.Sprintf(" %d %s ", i+1, t.label())
 		if t == active {
-			rendered = append(rendered, style.Title.Render("["+label+"]"))
+			rendered = append(rendered, style.Active.Render("["+label+"]"))
 		} else {
 			rendered = append(rendered, style.Dim.Render(" "+label+" "))
 		}

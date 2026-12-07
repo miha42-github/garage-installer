@@ -163,3 +163,58 @@ type bucketKeyPermChangeRequest struct {
 	AccessKeyID string              `json:"accessKeyId"`
 	Permissions BucketKeyPermission `json:"permissions"`
 }
+
+// LayoutRole is one entry of GetClusterLayout's "roles" array (OpenAPI
+// LayoutNodeRole). Capacity is nil for gateway nodes.
+type LayoutRole struct {
+	ID       string   `json:"id"`
+	Zone     string   `json:"zone"`
+	Capacity *int64   `json:"capacity"`
+	Tags     []string `json:"tags"`
+}
+
+// StagedRoleChange is one entry of GetClusterLayout's
+// "stagedRoleChanges" (OpenAPI NodeRoleChange): either a removal or a new
+// role for ID.
+type StagedRoleChange struct {
+	ID       string   `json:"id"`
+	Remove   bool     `json:"remove,omitempty"`
+	Zone     string   `json:"zone,omitempty"`
+	Capacity *int64   `json:"capacity,omitempty"`
+	Tags     []string `json:"tags,omitempty"`
+}
+
+// ClusterLayout is GetClusterLayout's response (the fields the installer
+// uses).
+type ClusterLayout struct {
+	Version           int64              `json:"version"`
+	Roles             []LayoutRole       `json:"roles"`
+	StagedRoleChanges []StagedRoleChange `json:"stagedRoleChanges"`
+}
+
+// RoleFor returns the role assigned to node id in the current layout.
+func (l ClusterLayout) RoleFor(id string) *LayoutRole {
+	for i := range l.Roles {
+		if l.Roles[i].ID == id {
+			return &l.Roles[i]
+		}
+	}
+	return nil
+}
+
+// assignRoleRequest is UpdateClusterLayout's request with one role
+// assignment (OpenAPI UpdateClusterLayoutRequest/NodeRoleChangeRequest).
+type assignRoleRequest struct {
+	Roles []assignRole `json:"roles"`
+}
+
+type assignRole struct {
+	ID       string   `json:"id"`
+	Zone     string   `json:"zone"`
+	Capacity int64    `json:"capacity"`
+	Tags     []string `json:"tags"`
+}
+
+type applyLayoutRequest struct {
+	Version int64 `json:"version"`
+}

@@ -9,6 +9,7 @@ import (
 
 	"garage-tui/internal/garage"
 	"garage-tui/internal/poller"
+	"garage-tui/internal/tui/nav"
 	"garage-tui/internal/tui/screens"
 )
 
@@ -34,20 +35,56 @@ type snapshotMsg poller.Snapshot
 // or hanging node can never cause overlapping poll cycles to pile up.
 type tickMsg time.Time
 
+// taggedMsg wraps a poll/tick message with the generation of the model
+// that started it (see Model.gen).
+type taggedMsg struct {
+	gen uint64
+	msg tea.Msg
+}
+
 func (m Model) Init() tea.Cmd {
 	return m.pollCmd()
 }
 
 func (m Model) pollCmd() tea.Cmd {
-	nodes := m.nodes
+	nodes, gen := m.nodes, m.gen
 	return func() tea.Msg {
 		snap := poller.Fetch(context.Background(), nodes)
-		return snapshotMsg(snap)
+		return taggedMsg{gen, snapshotMsg(snap)}
 	}
 }
 
 func (m Model) tickCmd() tea.Cmd {
-	return tea.Tick(m.interval, func(t time.Time) tea.Msg { return tickMsg(t) })
+	gen := m.gen
+	return tea.Tick(m.interval, func(t time.Time) tea.Msg { return taggedMsg{gen, tickMsg(t)} })
+}
+
+func (m Model) exitCmd() (tea.Model, tea.Cmd) {
+	if m.embedded {
+		return m, func() tea.Msg { return nav.BackMsg{} }
+	}
+	m.quitting = true
+	return m, tea.Quit
+}
+
+func (m Model) switchTab(delta int, jump int) (tea.Model, tea.Cmd) {
+	tabs := m.visibleTabs()
+	idx := 0
+	for i, t := range tabs {
+		if t == m.activeTab {
+			idx = i
+		}
+	}
+	if jump >= 0 {
+		if jump >= len(tabs) {
+			return m, nil
+		}
+		idx = jump
+	} else {
+		idx = (idx + delta + len(tabs)) % len(tabs)
+	}
+	m.activeTab = tabs[idx]
+	return m, clearScreenCmd
 }
 
 // clearScreenCmd forces a full repaint. Found live during Phase 2's M6
@@ -65,6 +102,12 @@ var clearScreenCmd tea.Cmd = func() tea.Msg { return tea.ClearScreen() }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case taggedMsg:
+		if msg.gen != m.gen {
+			return m, nil // from a replaced model: drop it
+		}
+		return m.Update(msg.msg)
+
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
@@ -82,27 +125,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		switch msg.String() {
-		case "q", "ctrl+c":
+		case "ctrl+c":
 			m.quitting = true
 			return m, tea.Quit
-		case "1":
-			m.activeTab = tabOverview
-			return m, clearScreenCmd
-		case "2":
-			m.activeTab = tabNodes
-			return m, clearScreenCmd
-		case "3":
-			m.activeTab = tabBuckets
-			return m, clearScreenCmd
-		case "4":
-			m.activeTab = tabKeys
-			return m, clearScreenCmd
-		case "tab":
-			m.activeTab = tabOrder[(int(m.activeTab)+1)%len(tabOrder)]
-			return m, clearScreenCmd
-		case "shift+tab":
-			m.activeTab = tabOrder[(int(m.activeTab)-1+len(tabOrder))%len(tabOrder)]
-			return m, clearScreenCmd
+		case "q", "esc":
+			if msg.String() == "esc" && !m.embedded {
+				return m, nil
+			}
+			return m.exitCmd()
+		case "1", "2", "3", "4":
+			return m.switchTab(0, int(msg.String()[0]-'1'))
+		case "tab", "right":
+			return m.switchTab(1, -1)
+		case "shift+tab", "left":
+			return m.switchTab(-1, -1)
 		default:
 			switch m.activeTab {
 			case tabBuckets:
