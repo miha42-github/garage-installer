@@ -1,0 +1,316 @@
+# Phase 3 Implementation Plan — Platform-Independent Install (Ubuntu + macOS, 1/2/3 nodes)
+
+**Scope of this document:** Phase 3 moves **installation** into `garage-tui`. It installs Garage in **Docker** (Ubuntu) or **Docker via Colima** (macOS), under a **dedicated unprivileged user**, as a **1-, 2- or 3-node** deployment. Work starts with a **single node**. Two and three nodes come later in this same phase, built on the single-node work.
+
+**Assumption (decided):** Docker or Colima is **already installed**, and the service user can already run `docker` commands. The installer does not install, configure or start Docker. It **checks** that Docker is usable before installing anything (§6) and stops with a clear message if it isn't.
+
+This replaces what [`PHASE_1_GARAGE_INSTALLER.md`](PHASE_1_GARAGE_INSTALLER.md) §8 planned for Phase 3 (config view/edit plus the validation runner) and Phase 4 (install/uninstall, possibly wizard-only forever). Both are folded in here:
+- Config viewing becomes part of the install flow and its summary screen.
+- The S3 validation runner becomes the post-install smoke test (§7, step 8).
+- Install moves into Go rather than staying wizard-only.
+
+**Status:** plan only. Decisions D2–D4 are made (§3). Nothing here is implemented, and nothing has been run against any machine yet. Every claim marked **[verify in M0]** is something I believe but have not yet confirmed for this setup. M0 exists to confirm them before any product code depends on them.
+
+---
+
+## 1. What changes from today's install
+
+| | Today (Deno wizard) | Phase 3 (garage-tui) |
+|---|---|---|
+| Target OS | Ubuntu/Debian only. `checkOS()` reads `/etc/os-release`, so preflight fails on macOS | Ubuntu and macOS, detected with `uname -s` / `uname -m` |
+| Docker | System Docker on Linux | Whatever is already installed: system Docker, rootless Docker, or Colima. It is detected, not chosen (§6) |
+| Node count | 2 only (`replication_factor = 2`) | 1, 2 or 3 |
+| Install user | Any SSH user with Docker access | A dedicated service user (e.g. `garage`) with Docker access and no `sudo`/`admin` rights |
+| Garage process in the container | Non-root via `user: "<uid>:<gid>"` | Still non-root. How depends on the Docker type that was detected (§6.3) |
+| Networking | `network_mode: host` | Published `ports:`. Under Colima, "host" networking means the VM, which the LAN can't reach (§6.3) |
+| Docker found via | The default socket | Whatever `docker` resolves to for the service user over a non-interactive SSH session. The installer records the path and socket so garage-tui's existing tabs keep working (§6.2) |
+
+Existing 2-node clusters (legacy-node-1/legacy-node-2) are **not migrated** and keep working unchanged.
+
+---
+
+## 2. Non-goals for Phase 3
+
+- Installing, upgrading or configuring Docker or Colima. That is a prerequisite, and the installer only checks it.
+- Migrating existing clusters.
+- Adding or removing nodes in an existing cluster (going from 1 node to 3).
+- Clusters with nodes on mixed platforms (macOS and Ubuntu in the same cluster). Revisit after 3-node works on each platform.
+- TLS, reverse proxies, public DNS (`root_domain`).
+- Editing a running cluster's config after install.
+- Windows targets.
+- Running `sudo`, or prompting for or storing any password. This is a project convention (`CLAUDE.md`), and it is why creating the user (§4) is a set of printed instructions.
+
+---
+
+## 3. Decisions
+
+**Decided:**
+- Docker or Colima is already installed and the service user can run it.
+- Garage runs in Docker on both platforms.
+
+**D2 — Decided: the installer is written in Go, in garage-tui.**
+- garage-tui already has SSH and `~/.ssh/config` handling, the config loader, the Bubble Tea UI, and the json-api client.
+- The Deno wizard stays as it is until Phase 3 covers 2 nodes. After that, whether to retire it is a separate decision.
+
+**D3 — Decided: the installer always reaches a node over SSH, including the local machine.**
+- A single node on the Mac you're sitting at is still installed over SSH, as `garage@localhost`. That way, whatever the service user's own Docker/Colima setup is gets exercised exactly as it will be used.
+
+**D4 — Decided: test hosts.**
+- **macOS:** `mac-node-1`, with Colima. Reached over the LAN as `mac-node-1.lan`, per the existing `~/.ssh/config` entry.
+- **Ubuntu:** `linux-node`, with Docker. Reached over **Tailscale**.
+- legacy-node-1 and legacy-node-2 are **not** used for Phase 3 testing. They already run Garage on 3900–3903 in a container named `garage`, and the §6.1 check 7 would stop the installer on them anyway.
+
+What `linux-node` being on Tailscale means for the plan:
+- **SSH.** There is no `linux-node` entry in `~/.ssh/config` today, so the name has to resolve through Tailscale's MagicDNS. The tool connects as `garage@linux-node`, and `~/.ssh/config` aliases keep working as they do now if you'd rather add one.
+- **Tailscale SSH vs OpenSSH.** If `linux-node` has Tailscale SSH turned on, Tailscale handles port 22 itself. It authorizes by tailnet identity and ACLs and ignores `~/.ssh/authorized_keys`. garage-tui's SSH client (`golang.org/x/crypto/ssh`) has never been tested against that. **[verify in M0: which SSH server answers on linux-node, and that garage-tui's key-based login works as the `garage` user]**. If it's Tailscale SSH, the §4.1 `authorized_keys` step is replaced by a tailnet ACL rule allowing your identity to log in as `garage`.
+- **Addresses.** For a single node, `rpc_public_addr` can be any address the node itself can reach. For multi-node (M7/M8), every node must reach every other node's port 3901. That means using Tailscale addresses (`100.x` or MagicDNS names) across the board, so that mac-node-1 (LAN) and linux-node (tailnet) don't end up reachable on different networks. This only matters if a later cluster mixes them, which §2 rules out for now.
+- **Firewall.** Tailscale traffic arrives on the `tailscale0` interface. If ufw is active on linux-node, the §4.1 rule becomes `sudo ufw allow in on tailscale0 to any port 3900:3903 proto tcp` rather than a LAN CIDR. Tailnet ACLs must also allow those ports.
+
+---
+
+## 4. Step 1 — Create the unprivileged service user (admin, one time per host)
+
+The tool's first screen shows these commands with the user name filled in (default `garage`). You run them as an admin. The tool then **verifies** the result over SSH (§4.3), logged in as the new user.
+
+The user ends up with:
+- a home directory,
+- SSH key login only,
+- no `sudo` or `admin` rights,
+- Docker access, which you set up using whatever your Docker installation already expects.
+
+### 4.1 Ubuntu
+
+```bash
+sudo adduser --disabled-password --gecos "Garage service" garage
+sudo install -d -m 700 -o garage -g garage /home/garage/.ssh
+sudo install -m 600 -o garage -g garage ~/.ssh/id_ed25519.pub /home/garage/.ssh/authorized_keys
+
+# Docker access: system Docker uses the docker group (as on legacy-node-1/legacy-node-2 today).
+# For rootless Docker, follow your existing setup for this user instead.
+sudo usermod -aG docker garage
+
+# 2- and 3-node only, and only if ufw is active (use whichever matches how nodes reach each other)
+sudo ufw allow from <lan-cidr> to any port 3900:3903 proto tcp
+sudo ufw allow in on tailscale0 to any port 3900:3903 proto tcp   # Tailscale, e.g. linux-node
+```
+
+If the host uses **Tailscale SSH** rather than OpenSSH, `authorized_keys` isn't consulted. Allow login as `garage` in the tailnet ACL instead (§3, D4).
+
+### 4.2 macOS
+
+```bash
+# Create a standard (non-admin) user. sysadminctl requires a password; "-password -"
+# prompts for one interactively. The tool never sees it or uses it, because login is by SSH key.
+sudo sysadminctl -addUser garage -fullName "Garage Service" -shell /bin/zsh -home /Users/garage -password -
+sudo createhomedir -c -u garage
+sudo dscl . create /Users/garage IsHidden 1
+
+sudo install -d -m 700 -o garage -g staff /Users/garage/.ssh
+sudo install -m 600 -o garage -g staff ~/.ssh/id_ed25519.pub /Users/garage/.ssh/authorized_keys
+
+# Remote Login must be on: System Settings → General → Sharing → Remote Login.
+# If it's limited to specific users, add garage:
+sudo dseditgroup -o edit -a garage -t user com.apple.access_ssh
+```
+
+Colima runs per user. The `garage` user therefore needs its own running Colima instance (`colima start`, run as `garage`), or some other way to reach a Docker daemon. Whether that instance survives a reboot depends on how you've set Colima up, and the tool checks it in §7 step 9; it does not manage it.
+
+### 4.3 What the tool verifies about the user (over SSH, as the new user)
+
+| Check | Ubuntu | macOS |
+|---|---|---|
+| Key login works | connects as `garage@host` | same |
+| No admin rights | `id -Gn` contains none of `sudo`, `adm`, `wheel`, `root` | `id -Gn` contains none of `admin`, `wheel` |
+
+Docker access is checked separately, in the pre-install checks (§6). If a check fails, the tool stops and shows the command from §4.1/§4.2 that fixes it.
+
+---
+
+## 5. Step 2 — Choose the deployment type
+
+| Type | `replication_factor` | Survives a node going down? | Notes shown to the user |
+|---|---|---|---|
+| **1 node** | 1 | No. One disk means no redundancy. | "Development only. A failed disk loses data." |
+| **2 nodes** | 2 | Reads yes, writes **no**. Seen live in this project: creating a bucket failed with a quorum error while legacy-node-2 was down. | "No fault tolerance for writes. Same as today's installer." |
+| **3 nodes** | 3 | Yes, one node can be down. | The smallest setup with real fault tolerance. Put the nodes in separate zones if the hardware allows. |
+
+`consistency_mode` stays at Garage's default (`consistent`). The node count can't be changed after install (§2), so the screen says the choice is final for this install. The **first implementation slice covers only the 1-node path**; the 2- and 3-node options are shown but disabled until M7/M8.
+
+---
+
+## 6. Pre-install checks (Docker/Colima) and changes to the config file
+
+### 6.1 Pre-install checks
+
+These run over SSH as the service user, after step 2 and before anything is written to the node. Every check reports **pass**, **warn** or **fail**. Any fail blocks the install and shows what to do about it. The checks follow the same idea as `src/checks/system.ts` but work on both platforms.
+
+| # | Check | How | Fail means |
+|---|---|---|---|
+| 1 | Platform | `uname -s`, `uname -m`: only `Linux`/`Darwin` × `x86_64`/`aarch64`/`arm64` are accepted. `/etc/os-release` is read for display only | Unsupported platform |
+| 2 | `docker` CLI is found in a **non-interactive** SSH session | `command -v docker`. If that fails, try the usual locations: `/usr/bin`, `/usr/local/bin`, `/opt/homebrew/bin`. Record the absolute path | "Docker isn't on the PATH for SSH sessions." This is common on macOS, where Homebrew's `/opt/homebrew/bin` comes from the shell profile, which a non-interactive SSH session doesn't load **[verify in M0]** |
+| 3 | Daemon reachable as this user | `docker info`. If it fails on macOS, try the Colima socket `unix://$HOME/.colima/default/docker.sock`. Record whichever socket worked as `dockerHost` | No running daemon reachable (Colima not started, or the user lacks access). The fix is shown for each case: start Colima as this user, or add the user to the docker group |
+| 4 | Docker type (informational) | `docker info --format` output: `rootless` among the security options means rootless; a daemon name or context of `colima` means Colima; otherwise system Docker. Also record the daemon's OS/architecture | Never fails; the result shapes §6.3 |
+| 5 | Compose available | `docker compose version`, or else `docker-compose --version` | Compose missing |
+| 6 | Image available for this architecture | `docker manifest inspect dxflrs/garage:<version>` includes the daemon's platform (linux/arm64 under Colima on Apple Silicon was confirmed earlier this project) | No image for this platform, or no registry access |
+| 7 | No existing Garage container | `docker ps -a --filter name=^garage$` is empty | A container called `garage` already exists. Stop: this is either an existing install or a name clash, and the tool never touches it |
+| 8 | Ports 3900–3903 free on the **host** | `ss -ltn` on Linux, `lsof -nP -iTCP -sTCP:LISTEN` on macOS | Port in use |
+| 9 | Disk space for the workdir | `df -Pk "$HOME"` (POSIX). Today's `df -BG` is GNU-only | Less than the configured capacity plus headroom |
+| 10 | Workdir can be bind-mounted | Colima: the workdir must be under a path Colima mounts (by default `$HOME`) **[verify in M0: Colima's default mounts and whether they're writable]**. Docker on Linux: the workdir exists and the service user can write to it | Workdir isn't visible inside the VM, or isn't writable |
+| 11 | Restarts after reboot (**warn only**) | Linux system Docker: `systemctl is-enabled docker`. Rootless: `loginctl show-user $USER -p Linger`. Colima: no reliable remote check, so the warning just reminds you that Colima must be started at boot for Garage to come back | Garage may not come back after a reboot. This doesn't block the install |
+
+### 6.2 Config file
+
+The existing `~/.garage-installer/config.json` shape stays. New fields are optional and default to today's behavior, so legacy-node-1/legacy-node-2's config keeps loading unchanged.
+
+```jsonc
+{
+  "deploymentType": "single",     // new: "single" | "dual" | "triple"; absent means "dual"
+  "nodes": [{
+    "name": "mac-node-1",
+    "host": "mac-node-1",
+    "sshUser": "garage",          // new: the service user
+    "platform": "darwin",         // new: detected by check 1
+    "arch": "arm64",              // new: detected by check 1
+    "dockerKind": "colima",       // new: "system" | "rootless" | "colima", from check 4; absent means "system"
+    "dockerBin": "/opt/homebrew/bin/docker",                           // new, from check 2; absent means "docker"
+    "dockerHost": "unix:///Users/garage/.colima/default/docker.sock",  // new, from check 3; absent means the default
+    "workdir": "/Users/garage/garage"   // new: compose, garage.toml, data and meta
+  }],
+  "cluster": { /* unchanged: rpcSecret, adminToken, ports, replicationFactor, … */ }
+}
+```
+
+Every remote docker command, including garage-tui's existing `docker exec garage /garage json-api …`, becomes `DOCKER_HOST=<dockerHost> <dockerBin> …` when those fields are set. That one change lets the OVERVIEW, NODES, BUCKETS and KEYS tabs work on the new nodes.
+
+`config.go` gets a `Save()`. It writes atomically (temp file, then rename) with mode `0600`, because the file holds `rpcSecret`/`adminToken`, as it already does today.
+
+### 6.3 Compose file
+
+```yaml
+services:
+  garage:
+    image: dxflrs/garage:${GARAGE_VERSION}
+    container_name: garage
+    restart: unless-stopped
+    user: "${UID}:${GID}"          # system Docker only, as today; omitted for rootless (see below)
+    ports:
+      - "3900:3900"   # S3
+      - "3901:3901"   # RPC between nodes
+      - "3902:3902"   # S3 web
+      - "3903:3903"   # admin + /metrics
+    volumes:
+      - ./garage.toml:/etc/garage.toml:ro
+      - ./meta:/var/lib/garage/meta
+      - ./data:/var/lib/garage/data
+    environment:
+      - RUST_LOG=garage=info
+```
+
+**Keeping Garage non-root in the container** depends on the Docker type found by check 4:
+- **System Docker:** `user: "<uid>:<gid>"` of the service user, exactly as today. Garage runs as that user and its files are owned by it.
+- **Rootless Docker:** **no** `user:` line. Container root already *is* the service user on the host. Setting `user:` would map to a subordinate UID such as 100999, which the service user couldn't read or back up.
+- **Colima:** `user: "<uid>:<gid>"` of the service user. **[verify in M0: whether files written through Colima's `virtiofs`/`sshfs` mounts end up owned by the macOS user either way, and whether a mismatched UID inside the VM causes permission errors on the data directory.]**
+
+**`ports:` instead of `network_mode: host`:** under Colima, host networking means the VM's network, which the LAN can't reach. Published ports work the same way on every Docker type, so one template covers all three.
+- `rpc_public_addr` must be the address of the **machine**, not of the container or VM.
+- **[verify in M0]** Whether Colima's forwarded ports listen on the Mac's LAN interfaces or only on `127.0.0.1`. This doesn't matter for a single node used locally. It decides how multi-node macOS (M7) works: it may need Colima started with `--network-address`, which is your Colima setup to change, not the tool's.
+
+---
+
+## 7. The single-node install flow (after steps 1 and 2)
+
+Each step saves a checkpoint to a state file in `~/.garage-installer/`, so a failed or interrupted install can resume. Ctrl+C stops cleanly at the current step.
+
+1. **Choose the node.** Enter an SSH host or alias and the service user (default `garage`).
+2. **Verify the user** (§4.3).
+3. **Pre-install checks** (§6.1). All fails must be fixed before continuing; warnings are shown and acknowledged.
+4. **Settings:** workdir (default `~/garage`), capacity, ports, Garage version. Defaults are prefilled and shown together on one screen.
+5. **Write the config and start Garage:**
+   - Generate `rpc_secret`, `admin_token` and `metrics_token` locally with `crypto/rand`.
+   - Write `garage.toml` with mode `0600`. It is today's template from `src/garage/cluster.ts` with `replication_factor = 1`, plus `metrics_token`, and no `bootstrap_peers` for a single node.
+   - Write the §6.3 compose file, then run `docker compose pull && docker compose up -d` using the recorded `dockerBin`/`dockerHost`.
+   - Secrets are never logged. They are shown only once, on the summary screen.
+6. **Wait for Garage to come up.** Poll `json-api GetClusterStatus` until the node reports up, with a timeout. On failure, show the last lines of `docker logs garage`, truncated the same way as Phase 2's event log.
+7. **Assign the layout:** one node in zone `dc1` with the chosen capacity, via `json-api UpdateClusterLayout` and then `ApplyClusterLayout` **[verify in M0: exact payloads, taken from the OpenAPI spec and not by probing a live cluster with guessed payloads, which is the mistake §0 of the Phase 2 plan records]**. Then wait for `GetClusterHealth` to report healthy.
+8. **Smoke test** (this replaces the old validation runner):
+   - Create a throwaway bucket `garage-tui-selftest-<timestamp>` and a key using the guarded Phase 2 client.
+   - Put, get and delete one object over the published S3 port.
+   - Delete the key and the bucket.
+   - Report each step. If any step fails, clean up anyway and show what was left behind.
+9. **Reboot check** (optional, offered rather than forced). Reboot the node, then confirm Garage is healthy again. Whether this passes depends on your Docker/Colima starting at boot (§6.1 check 11) and on the container's `restart: unless-stopped`.
+10. **Save and summarize.**
+    - Save `config.json` with the §6.2 fields.
+    - Show the S3 endpoint, region, admin token (once) and the workdir.
+    - Offer to switch straight to the OVERVIEW tab.
+
+**Uninstall** (single node):
+1. Run `docker compose down`.
+2. Remove the image.
+3. Delete the workdir's `data`/`meta` only after a **type-to-confirm** that matches the node name. This is the same safety pattern as Phase 2's deletes.
+4. Remove the node from `config.json`.
+
+Docker, Colima and the service user are never touched. The screen shows the admin commands to remove the user (`deluser --remove-home garage` / `sysadminctl -deleteUser garage`).
+
+---
+
+## 8. 2- and 3-node (later in Phase 3)
+
+These reuse §7 with these differences:
+- Steps 1–5 run once per node. Each node needs its own §4 user and passes the §6.1 checks.
+- `rpc_public_addr` is set to each machine's LAN address.
+- All nodes share the same `rpc_secret`.
+- `bootstrap_peers` lists the other nodes, as the current template does.
+- Step 7 connects the nodes and assigns all of them in one layout change. For 3 nodes the zones can be configured (default: one zone each).
+- An extra pre-install check: the RPC port (3901) on each node is reachable from the others. This is where ufw, the macOS firewall or Colima's localhost-only forwarding (§6.3) would show up as problems.
+- Health means every node is up and every partition has quorum.
+
+---
+
+## 9. Architecture additions in `garage-tui`
+
+```
+internal/
+  install/
+    platform.go      detect OS/arch; per-platform commands (df, port check)
+    dockercheck.go   §6.1 checks 2–7 and 10–11; detects dockerBin/dockerHost/dockerKind
+    preflight.go     runs all §6.1 checks; returns []Check (pass/warn/fail + fix text)
+    compose.go       garage.toml + compose generation (ported from src/garage/cluster.ts, §6.3 changes)
+    layout.go        UpdateClusterLayout/ApplyClusterLayout via the guarded client
+    state.go         resumable checkpoints
+    install.go       runs the steps in order; each step is an independently testable function
+  sshexec/           every docker command uses the node's dockerBin/dockerHost
+  tui/screens/
+    install_*.go     one screen per step, the same pattern as the existing screens
+```
+
+- `install` has no Bubble Tea imports. The TUI calls it through `tea.Cmd`s, the same split as `garage`/`poller` today.
+- Unit tests cover what can be tested without SSH: TOML and compose generation (golden files, one per Docker type), platform command selection, parsing of `df`/`ss`/`lsof`/`docker info` output (from real captured output on each platform), and state resume.
+- Steps that need SSH are tested live on mac-node-1 and linux-node. This follows the project rule against mocking SSH or Docker.
+
+---
+
+## 10. Milestones
+
+| # | Milestone | Done when |
+|---|---|---|
+| **M0** | Verification spike: confirm every **[verify in M0]** on mac-node-1 (Colima) and linux-node (Docker, over Tailscale), and capture real `docker info` output from each Docker type for test fixtures. Nothing goes into product code. | Findings recorded at the end of this doc. Any wrong assumption is corrected in the plan **before** M1. |
+| **M1** | Config schema (§6.2): `Save()`, new fields, `dockerBin`/`dockerHost`-aware docker commands. Existing tabs still work against legacy-node-1/legacy-node-2. | Existing config loads unchanged; unit tests cover the old shape and the new shape. |
+| **M2** | User screen (§4) and pre-install check screen (§6.1). | Passes on a correctly set-up user on both hosts; each check's fail case has been triggered at least once and shows its fix (stopped Colima, user not in the docker group, port taken, existing `garage` container). |
+| **M3** | Step 2 screen (§5) and settings (§7 step 4). | Both hosts reach the "ready to install" screen. |
+| **M4** | Single node on **Ubuntu (linux-node)**, end to end (§7 steps 5–10). | Healthy, smoke test passes, OVERVIEW tab shows the node, Garage's process is not root (`docker top garage`), and an interrupted install resumes. |
+| **M5** | Single node on **macOS/Colima (mac-node-1)**, end to end. | Same as M4. |
+| **M6** | Single-node uninstall. | Both hosts back to "service user and Docker only"; data is kept unless confirmed by typing the name. |
+| **M7** | 2-node (§8). | Same checks as M4/M5 across two hosts, plus the read-yes/write-no behavior with one node stopped, observed and reported to the user. |
+| **M8** | 3-node (§8). | Cluster stays writable with any one node stopped. |
+
+After M6 the single-node install is complete. Please check it then before M7 begins, the same review point as at the end of Phase 1 and Phase 2.
+
+---
+
+## 11. Risks
+
+- **A non-interactive SSH session's PATH and socket on macOS** (§6.1 checks 2–3) are the most likely first-run failure. Detecting and recording `dockerBin`/`dockerHost` is meant to handle it, but M0 needs to confirm it against a real Colima user.
+- **File ownership through Colima's mounts** (§6.3) is the least certain part of keeping Garage non-root on macOS.
+- **Colima's port forwarding to the LAN** may only listen on localhost. That affects only multi-node macOS, but it's worth learning in M0 rather than at M7.
+- **Coming back after a reboot depends on your Docker/Colima setup**, which the tool deliberately doesn't manage. It warns (check 11) and offers a reboot test (step 9), but can't fix this itself.
+- **The Deno wizard and garage-tui overlap** while both can install. That ends once the 2-node path (M7) is done and you decide whether to retire the Deno install flow.
