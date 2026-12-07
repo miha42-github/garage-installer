@@ -18,6 +18,7 @@
 - [Troubleshooting Guide](troubleshooting.md) - Comprehensive problem resolution
 - [Cluster Management](cluster-management.md) - Day-2 operations and maintenance
 - [Architecture Deep Dive](architecture.md) - Technical implementation details
+- [FAQ](FAQ.md) - Secrets, rotating the RPC secret and admin token, leaked-secret response
 
 ## Project Information
 - [Future Roadmap](../FUTURES.md) - Planned features and improvements

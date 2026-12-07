@@ -31,8 +31,11 @@ Thumbs.db
 # Logs
 *.log
 
-# Generated config files
+# Generated config files (contain cluster secrets: never commit, see docs/FAQ.md)
 garage-cluster-config.json
+garage-cluster-config.json.*
+/config.json
+*.migrated
 .garage-installer-state.json
 
 # Temporary files
