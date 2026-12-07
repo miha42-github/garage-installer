@@ -228,58 +228,55 @@ func (e *Engine) health(ctx context.Context) error {
 	return fmt.Errorf("cluster not healthy after 60s: %s", TruncateOneLine(last, 200))
 }
 
-// smoke creates a throwaway bucket and key through the guarded Phase 2
-// client, round-trips one object over S3 (tunnelled through SSH to the
-// node's 127.0.0.1:3900), and always cleans up.
-func (e *Engine) smoke(ctx context.Context) (err error) {
+// WithScratchBucket creates a throwaway bucket and a read/write key
+// through the guarded Phase 2 client, hands fn an S3 client tunnelled
+// through SSH to the node's 127.0.0.1:3900, and always deletes the key
+// and bucket afterwards. fn must delete the objects it writes (a bucket
+// with objects in it can't be deleted); cleanup reports anything left.
+func WithScratchBucket(ctx context.Context, conn Conn, g *garage.Client, logf func(string, ...any), fn func(s3 *minio.Client, bucket string) error) (err error) {
 	name := fmt.Sprintf("garage-tui-selftest-%d", time.Now().Unix())
-	bucket, err := e.Garage.CreateBucket(ctx, name)
+	bucket, err := g.CreateBucket(ctx, name)
 	if err != nil {
 		return fmt.Errorf("create bucket: %w", err)
 	}
-	e.logf("created bucket %s", name)
+	logf("created bucket %s", name)
 	var key *garage.CreatedKey
-	putDone := false
-	var s3 *minio.Client
 	defer func() {
 		var leftovers []string
-		if putDone && s3 != nil {
-			_ = s3.RemoveObject(context.Background(), name, "selftest.txt", minio.RemoveObjectOptions{})
-		}
 		if key != nil {
-			if derr := e.Garage.DeleteKey(context.Background(), key.AccessKeyID); derr != nil {
+			if derr := g.DeleteKey(context.Background(), key.AccessKeyID); derr != nil {
 				leftovers = append(leftovers, "key "+key.AccessKeyID)
 			}
 		}
-		if derr := e.Garage.DeleteBucket(context.Background(), bucket.ID); derr != nil {
+		if derr := g.DeleteBucket(context.Background(), bucket.ID); derr != nil {
 			leftovers = append(leftovers, "bucket "+name)
 		}
 		if len(leftovers) > 0 {
 			msg := "cleanup left behind: " + strings.Join(leftovers, ", ")
-			e.logf("%s", msg)
+			logf("%s", msg)
 			if err == nil {
 				err = errors.New(msg)
 			}
 		} else {
-			e.logf("deleted the self-test key and bucket")
+			logf("deleted the self-test key and bucket")
 		}
 	}()
 
-	key, err = e.Garage.CreateKey(ctx, name)
+	key, err = g.CreateKey(ctx, name)
 	if err != nil {
 		return fmt.Errorf("create key: %w", err)
 	}
-	if err = e.Garage.AllowBucketKey(ctx, bucket.ID, key.AccessKeyID, garage.BucketKeyPermission{Read: true, Write: true}); err != nil {
+	if err = g.AllowBucketKey(ctx, bucket.ID, key.AccessKeyID, garage.BucketKeyPermission{Read: true, Write: true}); err != nil {
 		return fmt.Errorf("grant read/write: %w", err)
 	}
-	e.logf("created key and granted read/write")
+	logf("created key and granted read/write")
 
 	tr := &http.Transport{
 		DialContext: func(_ context.Context, network, _ string) (net.Conn, error) {
-			return e.Conn.Dial(network, fmt.Sprintf("127.0.0.1:%d", Ports.S3))
+			return conn.Dial(network, fmt.Sprintf("127.0.0.1:%d", Ports.S3))
 		},
 	}
-	s3, err = minio.New(fmt.Sprintf("127.0.0.1:%d", Ports.S3), &minio.Options{
+	s3, err := minio.New(fmt.Sprintf("127.0.0.1:%d", Ports.S3), &minio.Options{
 		Creds:        credentials.NewStaticV4(key.AccessKeyID, key.SecretAccessKey, ""),
 		Region:       "garage",
 		BucketLookup: minio.BucketLookupPath,
@@ -288,37 +285,50 @@ func (e *Engine) smoke(ctx context.Context) (err error) {
 	if err != nil {
 		return fmt.Errorf("S3 client: %w", err)
 	}
-	body := []byte("garage-tui self-test " + name + "\n")
-	// Garage can take a moment to see a freshly granted permission.
-	for attempt := 0; ; attempt++ {
-		_, err = s3.PutObject(ctx, name, "selftest.txt", bytes.NewReader(body), int64(len(body)), minio.PutObjectOptions{ContentType: "text/plain"})
-		if err == nil || attempt >= 4 {
-			break
+	return fn(s3, name)
+}
+
+// smoke round-trips one object through a scratch bucket.
+func (e *Engine) smoke(ctx context.Context) error {
+	return WithScratchBucket(ctx, e.Conn, e.Garage, e.logf, func(s3 *minio.Client, name string) (err error) {
+		putDone := false
+		defer func() {
+			if putDone {
+				_ = s3.RemoveObject(context.Background(), name, "selftest.txt", minio.RemoveObjectOptions{})
+			}
+		}()
+		body := []byte("garage-tui self-test " + name + "\n")
+		// Garage can take a moment to see a freshly granted permission.
+		for attempt := 0; ; attempt++ {
+			_, err = s3.PutObject(ctx, name, "selftest.txt", bytes.NewReader(body), int64(len(body)), minio.PutObjectOptions{ContentType: "text/plain"})
+			if err == nil || attempt >= 4 {
+				break
+			}
+			time.Sleep(time.Second)
 		}
-		time.Sleep(time.Second)
-	}
-	if err != nil {
-		return fmt.Errorf("S3 put: %w", err)
-	}
-	putDone = true
-	obj, err := s3.GetObject(ctx, name, "selftest.txt", minio.GetObjectOptions{})
-	if err != nil {
-		return fmt.Errorf("S3 get: %w", err)
-	}
-	got, err := io.ReadAll(obj)
-	obj.Close()
-	if err != nil {
-		return fmt.Errorf("S3 get: %w", err)
-	}
-	if !bytes.Equal(got, body) {
-		return fmt.Errorf("S3 get returned %d bytes that don't match what was written", len(got))
-	}
-	if err = s3.RemoveObject(ctx, name, "selftest.txt", minio.RemoveObjectOptions{}); err != nil {
-		return fmt.Errorf("S3 delete: %w", err)
-	}
-	putDone = false
-	e.logf("S3 put, get and delete of one object succeeded")
-	return nil
+		if err != nil {
+			return fmt.Errorf("S3 put: %w", err)
+		}
+		putDone = true
+		obj, err := s3.GetObject(ctx, name, "selftest.txt", minio.GetObjectOptions{})
+		if err != nil {
+			return fmt.Errorf("S3 get: %w", err)
+		}
+		got, err := io.ReadAll(obj)
+		obj.Close()
+		if err != nil {
+			return fmt.Errorf("S3 get: %w", err)
+		}
+		if !bytes.Equal(got, body) {
+			return fmt.Errorf("S3 get returned %d bytes that don't match what was written", len(got))
+		}
+		if err = s3.RemoveObject(ctx, name, "selftest.txt", minio.RemoveObjectOptions{}); err != nil {
+			return fmt.Errorf("S3 delete: %w", err)
+		}
+		putDone = false
+		e.logf("S3 put, get and delete of one object succeeded")
+		return nil
+	})
 }
 
 // ClusterFile builds the per-cluster config file for this install.
