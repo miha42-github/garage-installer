@@ -66,6 +66,8 @@ func (m Model) Hint() string {
 	}
 	extra := ""
 	switch m.activeTab {
+	case tabOverview, tabNodes:
+		extra = fmt.Sprintf("  [v] %s  [w] %s  [+/-] interval", m.tileStyle, windowName(m.window))
 	case tabBuckets:
 		extra = "  [↑↓] select  [c] create  [d] delete  [u] new bucket user"
 	case tabKeys:
@@ -111,7 +113,11 @@ func (m Model) renderActiveTab(width int) string {
 	case tabKeys:
 		return screens.Keys(width, m.snapshot, m.hasSnapshot, m.selectedKey)
 	default:
-		return screens.Overview(width, m.snapshot, m.hasSnapshot, m.lastGoodAt, time.Now())
+		if !m.hasSnapshot || m.hist == nil {
+			return screens.Overview(width, m.snapshot, m.hasSnapshot, m.lastGoodAt, time.Now())
+		}
+		now := time.Now()
+		return screens.Tiles(width, m.hist, now, m.window, m.tileStyle) + "\n" + screens.OverviewFooter(width-4, m.snapshot, m.lastGoodAt, now)
 	}
 }
 
@@ -145,3 +151,5 @@ func renderEventLog(width int, events []string) string {
 
 	return style.Panel.Width(width - 4).Render(lipgloss.JoinVertical(lipgloss.Left, lines...))
 }
+
+func windowName(d time.Duration) string { return fmt.Sprintf("%dm", int(d.Minutes())) }

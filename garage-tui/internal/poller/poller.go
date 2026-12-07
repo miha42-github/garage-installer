@@ -57,6 +57,45 @@ type Snapshot struct {
 	// that case). Per-node SSH failures alone don't set this — only total
 	// failure across every node does.
 	ClusterErr error
+
+	// What this poll asked for (Options). A poll that skipped the admin
+	// API leaves Status/Health/Err untouched as far as the merge in the
+	// TUI is concerned; one that skipped the lists leaves Buckets/Keys.
+	StatusFetched bool
+	ListsFetched  bool
+}
+
+// Options picks what a poll fetches. Metrics and host stats are always
+// fetched: they're cheap. The admin API calls are each a `docker exec`
+// over SSH (PHASE_4 §11 finding 1), so they run less often.
+type Options struct {
+	Status bool // GetClusterStatus per node + GetClusterHealth
+	Lists  bool // ListBuckets + ListKeys (only with Status)
+}
+
+// All fetches everything.
+var All = Options{Status: true, Lists: true}
+
+// Cadence decides what each poll fetches (PHASE_4 §3.3): metrics on every
+// poll, status every Status, lists every Lists.
+type Cadence struct {
+	Status, Lists time.Duration
+}
+
+// DefaultCadence is PHASE_4 §3.3's.
+var DefaultCadence = Cadence{Status: 5 * time.Second, Lists: 15 * time.Second}
+
+// Due returns what a poll at now should fetch, given when status and
+// lists were last fetched (zero = never).
+func (c Cadence) Due(now, lastStatus, lastLists time.Time) Options {
+	o := Options{
+		Status: lastStatus.IsZero() || now.Sub(lastStatus) >= c.Status,
+		Lists:  lastLists.IsZero() || now.Sub(lastLists) >= c.Lists,
+	}
+	if o.Lists {
+		o.Status = true
+	}
+	return o
 }
 
 // NodeSource is a per-node client capable of both a raw reachability probe
@@ -98,7 +137,12 @@ type Node struct {
 // — reusing that result rather than querying GetClusterStatus a second
 // time on the same node.
 func Fetch(ctx context.Context, nodes []Node) Snapshot {
-	snap := Snapshot{FetchedAt: time.Now(), NodeResults: make([]NodeResult, len(nodes))}
+	return FetchWith(ctx, nodes, All)
+}
+
+// FetchWith is Fetch limited to opts.
+func FetchWith(ctx context.Context, nodes []Node, opts Options) Snapshot {
+	snap := Snapshot{FetchedAt: time.Now(), NodeResults: make([]NodeResult, len(nodes)), StatusFetched: opts.Status, ListsFetched: opts.Status && opts.Lists}
 	statuses := make([]*garage.ClusterStatus, len(nodes))
 
 	var wg sync.WaitGroup
@@ -122,7 +166,11 @@ func Fetch(ctx context.Context, nodes []Node) Snapshot {
 					res.Host, res.HostErr = n.Host.Poll(ctx)
 				}()
 			}
-			status, err := n.Source.GetClusterStatus(ctx)
+			var status *garage.ClusterStatus
+			var err error
+			if opts.Status {
+				status, err = n.Source.GetClusterStatus(ctx)
+			}
 			mwg.Wait()
 			res.Alias, res.Err = n.Alias, err
 			snap.NodeResults[i] = res
@@ -132,6 +180,9 @@ func Fetch(ctx context.Context, nodes []Node) Snapshot {
 		}(i, n)
 	}
 	wg.Wait()
+	if !opts.Status {
+		return snap
+	}
 
 	for i, status := range statuses {
 		if status == nil {
@@ -147,11 +198,13 @@ func Fetch(ctx context.Context, nodes []Node) Snapshot {
 		if health, err := n.Source.GetClusterHealth(ctx); err == nil {
 			snap.Health = health
 		}
-		if buckets, err := n.Source.ListBuckets(ctx); err == nil {
-			snap.Buckets = buckets
-		}
-		if keys, err := n.Source.ListKeys(ctx); err == nil {
-			snap.Keys = keys
+		if snap.ListsFetched {
+			if buckets, err := n.Source.ListBuckets(ctx); err == nil {
+				snap.Buckets = buckets
+			}
+			if keys, err := n.Source.ListKeys(ctx); err == nil {
+				snap.Keys = keys
+			}
 		}
 		return snap
 	}
