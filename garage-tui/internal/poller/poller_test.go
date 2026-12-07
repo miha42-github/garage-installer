@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"garage-tui/internal/garage"
+	"garage-tui/internal/metrics"
 )
 
 // fakeSource is a poller.NodeSource test double. Each field is either a
@@ -158,5 +159,40 @@ func TestFetch_EmptyNodeList(t *testing.T) {
 	}
 	if len(snap.NodeResults) != 0 {
 		t.Errorf("len(NodeResults) = %d, want 0", len(snap.NodeResults))
+	}
+}
+
+type fakeMetrics struct {
+	stats *metrics.NodeStats
+	err   error
+}
+
+func (f fakeMetrics) Poll(context.Context) (*metrics.NodeStats, error) { return f.stats, f.err }
+
+// A failed scrape is reported on its own and never makes a node that
+// answers the admin API look unreachable (and vice versa).
+func TestFetch_MetricsIndependentOfAdminAPI(t *testing.T) {
+	st := &metrics.NodeStats{Version: "v2.6.0"}
+	down := healthySource()
+	down.statusErr = errors.New("ssh: down")
+	nodes := []Node{
+		{Alias: "a", Source: healthySource(), Metrics: fakeMetrics{stats: st}},
+		{Alias: "b", Source: healthySource(), Metrics: fakeMetrics{err: errors.New("HTTP 401")}},
+		{Alias: "c", Source: down, Metrics: fakeMetrics{stats: st}},
+		{Alias: "d", Source: healthySource()},
+	}
+	snap := Fetch(context.Background(), nodes)
+	r := snap.NodeResults
+	if r[0].Err != nil || r[0].Metrics != st || r[0].MetricsErr != nil {
+		t.Errorf("a = %+v", r[0])
+	}
+	if r[1].Err != nil || r[1].Metrics != nil || r[1].MetricsErr == nil {
+		t.Errorf("b = %+v", r[1])
+	}
+	if r[2].Err == nil || r[2].Metrics != st {
+		t.Errorf("c = %+v", r[2])
+	}
+	if r[3].Metrics != nil || r[3].MetricsErr != nil {
+		t.Errorf("d = %+v", r[3])
 	}
 }

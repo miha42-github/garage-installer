@@ -17,8 +17,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	lipgloss "charm.land/lipgloss/v2"
 
+	"garage-tui/internal/clusterconn"
 	"garage-tui/internal/config"
-	"garage-tui/internal/garage"
 	"garage-tui/internal/poller"
 	"garage-tui/internal/sshexec"
 	"garage-tui/internal/tui"
@@ -222,22 +222,9 @@ func connectCmd(c Cluster) tea.Cmd {
 		if c.Cfg == nil {
 			return connectedMsg{name: c.Name, err: fmt.Errorf("%s", c.Err)}
 		}
-		var nodes []poller.Node
-		var clients []*sshexec.Client
-		var errs []string
-		for _, n := range c.Cfg.Nodes {
-			cl, err := sshexec.NewClient(n.Host, 0, n.SSHUser)
-			if err != nil {
-				errs = append(errs, fmt.Sprintf("%s: %v", n.Host, err))
-				nodes = append(nodes, poller.Node{Alias: n.Host, Source: poller.Unreachable{Err: fmt.Errorf("SSH: %w", err)}})
-				continue
-			}
-			cl.DockerBin, cl.DockerHost = n.DockerBin, n.DockerHost
-			clients = append(clients, cl)
-			nodes = append(nodes, poller.Node{Alias: n.Host, Source: garage.New(cl)})
-		}
-		if len(clients) == 0 {
-			return connectedMsg{name: c.Name, err: fmt.Errorf("couldn't reach any node: %s", strings.Join(errs, "; "))}
+		nodes, clients, err := clusterconn.Connect(c.Cfg)
+		if err != nil {
+			return connectedMsg{name: c.Name, err: err}
 		}
 		return connectedMsg{name: c.Name, nodes: nodes, clients: clients}
 	}
