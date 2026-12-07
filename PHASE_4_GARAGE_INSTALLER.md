@@ -1,6 +1,6 @@
 # Phase 4 Plan — Monitoring v2 (Prometheus + host stats, htop/macmon-style)
 
-**Status:** M1 done (2026-12-07): `internal/metrics` and its findings (§10). M2–M6 not started.
+**Status:** M1 and M2 done (2026-12-07); findings in §10 and §11. M3–M6 not started.
 
 Phase 1 gave `garage-tui` a status dashboard built on the admin API: node
 up/down, health, partitions, buckets and keys. That answers *"is it up?"*.
@@ -354,3 +354,29 @@ metrics.
 - `Fetch` takes an optional token: the cluster file's `metricsToken`, else none.
 - A 401 is reported as "metrics token missing or wrong".
 - NODES gets a "Garage view" line built from finding 6.
+
+## 11. M2 notes (2026-12-07)
+
+**Built.**
+- `metrics.Derive` / `NodeStats`: the digested model, with `null` for "nothing to report".
+- `metrics.Scraper`: remembers the previous scrape, so rates span poll intervals.
+- `poller.Node.Metrics`: scraped alongside the admin API. A failed scrape is
+  reported in `MetricsErr` and never marks the node unreachable.
+- `internal/clusterconn`: shared by the shell and `monitor`.
+- `garage-tui monitor --json [-cluster|-config] [-i 2s] [-n N]`.
+
+Verified against linux-node (token) and the legacy cluster (no
+token): legacy-node-1 reports Garage's view of both zones while legacy-node-2 is
+unreachable over SSH.
+
+**Findings for M3+.**
+1. **A poll takes 3–5 s on linux-node over Tailscale**, about 2 s on
+   the LAN. The metrics scrape is fast; most of the time goes on the four
+   admin API calls, each a `docker exec` over SSH. So the cadence split in
+   §3.3 is needed before tiles can update every 2 s: metrics on the fast
+   tick, status/health every 5 s, buckets/keys every 15 s. Planned for M4.
+2. **The first poll has no rates** (all `null`). The TUI should show "–"
+   for one interval, or take a silent first reading when it connects.
+3. **RPC peers are Garage node IDs.** Mapping them to host names uses
+   `GetClusterStatus` (it has each node's ID and hostname). Needed before
+   ACTIVITY's RPC table is readable. M3/M5.

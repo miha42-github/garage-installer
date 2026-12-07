@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"garage-tui/internal/garage"
+	"garage-tui/internal/metrics"
 )
 
 // NodeResult is the outcome of polling one configured node directly. SSH
@@ -23,6 +24,13 @@ import (
 type NodeResult struct {
 	Alias string // the config.json node.host value, e.g. "legacy-node-1"
 	Err   error  // non-nil if this node itself could not be reached/queried
+
+	// Metrics is this node's /metrics digest (PHASE_4 §3.1); nil when the
+	// node has no scraper or the scrape failed (MetricsErr says why). A
+	// scrape failure doesn't make the node unreachable: Err is only about
+	// the admin API.
+	Metrics    *metrics.NodeStats
+	MetricsErr error
 }
 
 // Snapshot is one poll cycle's result. Cluster-wide data (Health, Buckets,
@@ -56,10 +64,18 @@ type NodeSource interface {
 	ListKeys(ctx context.Context) ([]garage.Key, error)
 }
 
-// Node pairs a configured node's alias with its client.
+// MetricsSource polls one node's /metrics; *metrics.Scraper is the real
+// one. It keeps the previous scrape itself, so rates span poll intervals.
+type MetricsSource interface {
+	Poll(ctx context.Context) (*metrics.NodeStats, error)
+}
+
+// Node pairs a configured node's alias with its clients. Metrics may be
+// nil (unreachable nodes, tests).
 type Node struct {
-	Alias  string
-	Source NodeSource
+	Alias   string
+	Source  NodeSource
+	Metrics MetricsSource
 }
 
 // Fetch polls every node concurrently. Per-node status queries always run
@@ -77,8 +93,19 @@ func Fetch(ctx context.Context, nodes []Node) Snapshot {
 		wg.Add(1)
 		go func(i int, n Node) {
 			defer wg.Done()
+			var res NodeResult
+			var mwg sync.WaitGroup
+			if n.Metrics != nil {
+				mwg.Add(1)
+				go func() {
+					defer mwg.Done()
+					res.Metrics, res.MetricsErr = n.Metrics.Poll(ctx)
+				}()
+			}
 			status, err := n.Source.GetClusterStatus(ctx)
-			snap.NodeResults[i] = NodeResult{Alias: n.Alias, Err: err}
+			mwg.Wait()
+			res.Alias, res.Err = n.Alias, err
+			snap.NodeResults[i] = res
 			if err == nil {
 				statuses[i] = status
 			}

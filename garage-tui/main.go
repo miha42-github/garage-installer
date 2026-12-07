@@ -1,7 +1,8 @@
 // Command garage-tui installs, monitors and manages Garage clusters. With
 // no arguments it opens the shell (internal/tui/shell): one TUI with
 // Clusters, Install, Monitor, Manage and Uninstall. `garage-tui install
-// --silent ...` installs without any TUI. See PHASE_3_GARAGE_INSTALLER.md.
+// --silent ...` installs without any TUI, and `garage-tui monitor --json`
+// prints the monitor's data as JSON lines. See PHASE_3_GARAGE_INSTALLER.md.
 package main
 
 import (
@@ -19,8 +20,13 @@ import (
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "install" {
-		os.Exit(runInstall(os.Args[2:]))
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "install":
+			os.Exit(runInstall(os.Args[2:]))
+		case "monitor":
+			os.Exit(runMonitor(os.Args[2:]))
+		}
 	}
 
 	configPath := flag.String("config", "", "preselect a cluster config file")
@@ -48,6 +54,10 @@ func usage() {
   garage-tui install --silent --host HOST [--user garage] [--cluster NAME]
                      [--workdir ~/garage] [--capacity 100] [--version latest]
       Install a single node without the TUI. Re-run the same command to resume.
+
+  garage-tui monitor --json [-cluster NAME | -config FILE] [-i 2s] [-n 0]
+      Print one JSON object per poll (metrics, rates, health) without the TUI.
+      -n 0 runs until Ctrl+C. The first poll has no rates yet (null).
 `)
 }
 
