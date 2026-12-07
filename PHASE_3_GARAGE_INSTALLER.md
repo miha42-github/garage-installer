@@ -9,7 +9,20 @@ This replaces what [`PHASE_1_GARAGE_INSTALLER.md`](PHASE_1_GARAGE_INSTALLER.md) 
 - The S3 validation runner becomes the post-install smoke test (§7, step 8).
 - Install moves into Go rather than staying wizard-only.
 
-**Status:** plan only. Decisions D2–D4 are made (§3). Nothing here is implemented, and nothing has been run against any machine yet. Every claim marked **[verify in M0]** is something I believe but have not yet confirmed for this setup. M0 exists to confirm them before any product code depends on them.
+**Status:** plan only. Decisions D2–D4 are made (§3). Nothing is implemented yet. M0 checks have been run on linux-node only (§12). Every claim marked **[verify in M0]** is something I believe but have not yet confirmed for this setup. M0 exists to confirm them before any product code depends on them.
+
+**Delivery order (decided).** The work is done in stages. Each stage is finished and reviewed before the next one starts (§10).
+
+| Stage | Target | Priority |
+|---|---|---|
+| **A** | **Single node on Ubuntu: `linux-node`** (system Docker, over Tailscale) | **Urgent, first** |
+| **B** | **Single node on macOS: `mac-node-1`** (Colima). Changes Stage A only where macOS forces it | **Urgent, second** |
+| **C** | **Two nodes: `mac-node-1` + `mac-node-2`** (macOS/Colima) | After B |
+| D | Three nodes | Not scheduled |
+
+Anything marked *(Stage B)* or *(Stage C)* below is deliberately **not** built or tested during Stage A. Stage A builds only what linux-node needs. The code is laid out so macOS and multi-node can be added later without rework.
+
+**Protecting the existing legacy-node-1/legacy-node-2 config (hard requirement).** `~/.garage-installer/config.json` holds the running legacy-node-1/legacy-node-2 cluster's `rpcSecret` and `adminToken`. Phase 3 never writes, moves or renames that file. §6.2 explains how this is enforced.
 
 ---
 
@@ -63,7 +76,7 @@ Existing 2-node clusters (legacy-node-1/legacy-node-2) are **not migrated** and 
 What `linux-node` being on Tailscale means for the plan:
 - **SSH.** There is no `linux-node` entry in `~/.ssh/config` today, so the name has to resolve through Tailscale's MagicDNS. The tool connects as `garage@linux-node`, and `~/.ssh/config` aliases keep working as they do now if you'd rather add one.
 - **Tailscale SSH vs OpenSSH.** If `linux-node` has Tailscale SSH turned on, Tailscale handles port 22 itself. It authorizes by tailnet identity and ACLs and ignores `~/.ssh/authorized_keys`. garage-tui's SSH client (`golang.org/x/crypto/ssh`) has never been tested against that. **[verify in M0: which SSH server answers on linux-node, and that garage-tui's key-based login works as the `garage` user]**. If it's Tailscale SSH, the §4.1 `authorized_keys` step is replaced by a tailnet ACL rule allowing your identity to log in as `garage`.
-- **Addresses.** For a single node, `rpc_public_addr` can be any address the node itself can reach. For multi-node (M7/M8), every node must reach every other node's port 3901. That means using Tailscale addresses (`100.x` or MagicDNS names) across the board, so that mac-node-1 (LAN) and linux-node (tailnet) don't end up reachable on different networks. This only matters if a later cluster mixes them, which §2 rules out for now.
+- **Addresses.** For a single node, `rpc_public_addr` can be any address the node itself can reach. For multi-node (Stage C/D), every node must reach every other node's port 3901. That means using Tailscale addresses (`100.x` or MagicDNS names) across the board, so that mac-node-1 (LAN) and linux-node (tailnet) don't end up reachable on different networks. This only matters if a later cluster mixes them, which §2 rules out for now.
 - **Firewall.** Tailscale traffic arrives on the `tailscale0` interface. If ufw is active on linux-node, the §4.1 rule becomes `sudo ufw allow in on tailscale0 to any port 3900:3903 proto tcp` rather than a LAN CIDR. Tailnet ACLs must also allow those ports.
 
 ---
@@ -134,7 +147,7 @@ Docker access is checked separately, in the pre-install checks (§6). If a check
 | **2 nodes** | 2 | Reads yes, writes **no**. Seen live in this project: creating a bucket failed with a quorum error while legacy-node-2 was down. | "No fault tolerance for writes. Same as today's installer." |
 | **3 nodes** | 3 | Yes, one node can be down. | The smallest setup with real fault tolerance. Put the nodes in separate zones if the hardware allows. |
 
-`consistency_mode` stays at Garage's default (`consistent`). The node count can't be changed after install (§2), so the screen says the choice is final for this install. The **first implementation slice covers only the 1-node path**; the 2- and 3-node options are shown but disabled until M7/M8.
+`consistency_mode` stays at Garage's default (`consistent`). The node count can't be changed after install (§2), so the screen says the choice is final for this install. The **first implementation slice covers only the 1-node path**; the 2- and 3-node options are shown but disabled until Stage C (2 nodes) and Stage D (3 nodes).
 
 ---
 
@@ -158,31 +171,60 @@ These run over SSH as the service user, after step 2 and before anything is writ
 | 10 | Workdir can be bind-mounted | Colima: the workdir must be under a path Colima mounts (by default `$HOME`) **[verify in M0: Colima's default mounts and whether they're writable]**. Docker on Linux: the workdir exists and the service user can write to it | Workdir isn't visible inside the VM, or isn't writable |
 | 11 | Restarts after reboot (**warn only**) | Linux system Docker: `systemctl is-enabled docker`. Rootless: `loginctl show-user $USER -p Linger`. Colima: no reliable remote check, so the warning just reminds you that Colima must be started at boot for Garage to come back | Garage may not come back after a reboot. This doesn't block the install |
 
-### 6.2 Config file
+### 6.2 Config files: one per cluster, and the existing one is never touched
 
-The existing `~/.garage-installer/config.json` shape stays. New fields are optional and default to today's behavior, so legacy-node-1/legacy-node-2's config keeps loading unchanged.
+Today there is exactly one config file, `~/.garage-installer/config.json`. It belongs to the running legacy-node-1/legacy-node-2 cluster and holds that cluster's `rpcSecret` and `adminToken`. If those were lost, the cluster could no longer be administered from here. Phase 3 introduces more clusters (linux-node, then mac-node-1, then mac-node-1+mac-node-2), so each new cluster gets **its own file**:
+
+```
+~/.garage-installer/
+  config.json                    ← legacy-node-1/legacy-node-2. READ-ONLY to Phase 3, forever.
+  clusters/                      ← new, mode 0700
+    linux-node.json           ← Stage A, mode 0600
+    mac-node-1.json                ← Stage B
+    mac-node.json                  ← Stage C (mac-node-1 + mac-node-2)
+  state/
+    linux-node.install.json   ← resumable install checkpoints (§7), per cluster
+```
+
+Rules, enforced in code and not by convention:
+1. **`config.Save()` refuses to write the legacy `config.json` path** and returns an error. It does the same for any path outside `~/.garage-installer/clusters/`. This is a structural guard in the same spirit as Phase 2's `requireNonBlank`: no code path can overwrite the legacy-node-1/legacy-node-2 config, even by mistake. A unit test asserts it.
+2. **A new install will not overwrite an existing cluster file.** The first write uses create-if-absent semantics (`O_CREATE|O_EXCL`). If `clusters/<name>.json` already exists, the install stops and asks for a different cluster name. Later updates to the *same* cluster's file (for example while resuming) write a temp file and rename it, with mode `0600`.
+3. **The cluster name is chosen at install time.** It defaults to the host name (`linux-node`), must match `[a-z0-9-]+`, and becomes the file name.
+4. **The legacy file is fingerprinted.** A live-test step in each stage records the SHA-256 of `config.json` before the install and checks it is unchanged afterwards.
+5. **Safety backup already taken.** On 2026-12-07, before any Phase 3 work, `config.json` was copied to `~/.garage-installer/config.json.legacy1-legacy2.bak-2026-12-07` (mode `0600`, byte-identical). The existing `config.json.bak-test` was left alone.
+
+Note, not acted on: the existing `config.json` has mode `0644`, so other local users on this Mac can read it, secrets included. `chmod 600 ~/.garage-installer/config.json` would fix that. That's your call: Phase 3 doesn't modify the file, not even its permissions.
+
+**How garage-tui picks a cluster.**
+- With no flags it behaves exactly as today and opens `config.json` (legacy-node-1/legacy-node-2).
+- `-cluster linux-node` opens `clusters/linux-node.json`.
+- The existing `-config <path>` still works for any file.
+- A cluster picker screen is a later nicety and not needed for Stage A.
+
+**Shape of a cluster file.** It's the same shape as today's file. New fields are optional and default to today's behavior, so `config.json` still loads unchanged. The values below are linux-node's, as found by the §12 checks:
 
 ```jsonc
 {
-  "deploymentType": "single",     // new: "single" | "dual" | "triple"; absent means "dual"
+  "clusterName": "linux-node",  // new
+  "deploymentType": "single",      // new: "single" | "dual" | "triple"; absent means "dual"
   "nodes": [{
-    "name": "mac-node-1",
-    "host": "mac-node-1",
-    "sshUser": "garage",          // new: the service user
-    "platform": "darwin",         // new: detected by check 1
-    "arch": "arm64",              // new: detected by check 1
-    "dockerKind": "colima",       // new: "system" | "rootless" | "colima", from check 4; absent means "system"
-    "dockerBin": "/opt/homebrew/bin/docker",                           // new, from check 2; absent means "docker"
-    "dockerHost": "unix:///Users/garage/.colima/default/docker.sock",  // new, from check 3; absent means the default
-    "workdir": "/Users/garage/garage"   // new: compose, garage.toml, data and meta
+    "name": "linux-node",
+    "host": "linux-node",
+    "sshUser": "garage",           // new: the service user
+    "platform": "linux",           // new: detected by check 1
+    "arch": "amd64",               // new: detected by check 1, normalized to Docker naming (§12)
+    "dockerKind": "system",        // new: "system" | "rootless" | "colima"; absent means "system"
+    "dockerBin": "/usr/bin/docker",   // new, from check 2; absent means "docker"
+    "dockerHost": "",                 // new, from check 3; empty means the default socket
+    "workdir": "/home/garage/garage"  // new: compose, garage.toml, data and meta
   }],
   "cluster": { /* unchanged: rpcSecret, adminToken, ports, replicationFactor, … */ }
 }
 ```
 
-Every remote docker command, including garage-tui's existing `docker exec garage /garage json-api …`, becomes `DOCKER_HOST=<dockerHost> <dockerBin> …` when those fields are set. That one change lets the OVERVIEW, NODES, BUCKETS and KEYS tabs work on the new nodes.
+For a Colima node *(Stage B)*, `dockerBin`/`dockerHost` will typically be `/opt/homebrew/bin/docker` and `unix:///Users/garage/.colima/default/docker.sock`.
 
-`config.go` gets a `Save()`. It writes atomically (temp file, then rename) with mode `0600`, because the file holds `rpcSecret`/`adminToken`, as it already does today.
+Every remote docker command, including garage-tui's existing `docker exec garage /garage json-api …`, becomes `DOCKER_HOST=<dockerHost> <dockerBin> …` when those fields are set. That one change lets the OVERVIEW, NODES, BUCKETS and KEYS tabs work on the new nodes.
 
 ### 6.3 Compose file
 
@@ -213,13 +255,13 @@ services:
 
 **`ports:` instead of `network_mode: host`:** under Colima, host networking means the VM's network, which the LAN can't reach. Published ports work the same way on every Docker type, so one template covers all three.
 - `rpc_public_addr` must be the address of the **machine**, not of the container or VM.
-- **[verify in M0]** Whether Colima's forwarded ports listen on the Mac's LAN interfaces or only on `127.0.0.1`. This doesn't matter for a single node used locally. It decides how multi-node macOS (M7) works: it may need Colima started with `--network-address`, which is your Colima setup to change, not the tool's.
+- **[verify in M0]** Whether Colima's forwarded ports listen on the Mac's LAN interfaces or only on `127.0.0.1`. This doesn't matter for a single node used locally. It decides how multi-node macOS (Stage C) works: it may need Colima started with `--network-address`, which is your Colima setup to change, not the tool's.
 
 ---
 
 ## 7. The single-node install flow (after steps 1 and 2)
 
-Each step saves a checkpoint to a state file in `~/.garage-installer/`, so a failed or interrupted install can resume. Ctrl+C stops cleanly at the current step.
+Each step saves a checkpoint to `~/.garage-installer/state/<cluster>.install.json` (§6.2), so a failed or interrupted install can resume. Ctrl+C stops cleanly at the current step.
 
 1. **Choose the node.** Enter an SSH host or alias and the service user (default `garage`).
 2. **Verify the user** (§4.3).
@@ -239,7 +281,7 @@ Each step saves a checkpoint to a state file in `~/.garage-installer/`, so a fai
    - Report each step. If any step fails, clean up anyway and show what was left behind.
 9. **Reboot check** (optional, offered rather than forced). Reboot the node, then confirm Garage is healthy again. Whether this passes depends on your Docker/Colima starting at boot (§6.1 check 11) and on the container's `restart: unless-stopped`.
 10. **Save and summarize.**
-    - Save `config.json` with the §6.2 fields.
+    - Write `~/.garage-installer/clusters/<cluster>.json` (§6.2: create-only, `0600`, never `config.json`). Confirm `config.json`'s SHA-256 is unchanged.
     - Show the S3 endpoint, region, admin token (once) and the workdir.
     - Offer to switch straight to the OVERVIEW tab.
 
@@ -247,17 +289,17 @@ Each step saves a checkpoint to a state file in `~/.garage-installer/`, so a fai
 1. Run `docker compose down`.
 2. Remove the image.
 3. Delete the workdir's `data`/`meta` only after a **type-to-confirm** that matches the node name. This is the same safety pattern as Phase 2's deletes.
-4. Remove the node from `config.json`.
+4. Rename the cluster file to `clusters/<cluster>.json.uninstalled-<date>`, without deleting it: it is the only copy of that cluster's secrets. Never touch `config.json`.
 
 Docker, Colima and the service user are never touched. The screen shows the admin commands to remove the user (`deluser --remove-home garage` / `sysadminctl -deleteUser garage`).
 
 ---
 
-## 8. 2- and 3-node (later in Phase 3)
+## 8. 2-node *(Stage C: mac-node-1 + mac-node-2)* and 3-node *(Stage D, not scheduled)*
 
 These reuse §7 with these differences:
 - Steps 1–5 run once per node. Each node needs its own §4 user and passes the §6.1 checks.
-- `rpc_public_addr` is set to each machine's LAN address.
+- `rpc_public_addr` is set to each machine's LAN address (`mac-node-1.lan`/`mac-node-2.lan` for Stage C).
 - All nodes share the same `rpc_secret`.
 - `bootstrap_peers` lists the other nodes, as the current template does.
 - Step 7 connects the nodes and assigns all of them in one layout change. For 3 nodes the zones can be configured (default: one zone each).
@@ -291,26 +333,83 @@ internal/
 
 ## 10. Milestones
 
+Each stage ends with a review by you before the next stage starts, the same review point as at the end of Phase 1 and Phase 2. **Every stage's live test** also checks that `~/.garage-installer/config.json` (legacy-node-1/legacy-node-2) has the same SHA-256 before and after, and that the legacy-node-1/legacy-node-2 cluster still shows healthy in garage-tui with no flags.
+
+### Stage A: single node on Ubuntu, `linux-node` (urgent, first)
+
 | # | Milestone | Done when |
 |---|---|---|
-| **M0** | Verification spike: confirm every **[verify in M0]** on mac-node-1 (Colima) and linux-node (Docker, over Tailscale), and capture real `docker info` output from each Docker type for test fixtures. Nothing goes into product code. | Findings recorded at the end of this doc. Any wrong assumption is corrected in the plan **before** M1. |
-| **M1** | Config schema (§6.2): `Save()`, new fields, `dockerBin`/`dockerHost`-aware docker commands. Existing tabs still work against legacy-node-1/legacy-node-2. | Existing config loads unchanged; unit tests cover the old shape and the new shape. |
-| **M2** | User screen (§4) and pre-install check screen (§6.1). | Passes on a correctly set-up user on both hosts; each check's fail case has been triggered at least once and shows its fix (stopped Colima, user not in the docker group, port taken, existing `garage` container). |
-| **M3** | Step 2 screen (§5) and settings (§7 step 4). | Both hosts reach the "ready to install" screen. |
-| **M4** | Single node on **Ubuntu (linux-node)**, end to end (§7 steps 5–10). | Healthy, smoke test passes, OVERVIEW tab shows the node, Garage's process is not root (`docker top garage`), and an interrupted install resumes. |
-| **M5** | Single node on **macOS/Colima (mac-node-1)**, end to end. | Same as M4. |
-| **M6** | Single-node uninstall. | Both hosts back to "service user and Docker only"; data is kept unless confirmed by typing the name. |
-| **M7** | 2-node (§8). | Same checks as M4/M5 across two hosts, plus the read-yes/write-no behavior with one node stopped, observed and reported to the user. |
-| **M8** | 3-node (§8). | Cluster stays writable with any one node stopped. |
+| **A0** | M0 checks for linux-node. **Done 2026-12-07** (§12). Remaining: confirm the `UpdateClusterLayout`/`ApplyClusterLayout` payloads from the OpenAPI spec (docs only, no live probing). | Payloads written into §12. |
+| **A1** | Per-cluster config (§6.2): `clusters/` directory, `Save()` with the legacy-path and outside-`clusters/` refusals plus create-only on first write, the `-cluster` flag, the new node fields, `dockerBin`/`dockerHost`-aware docker commands. | Unit tests prove `Save()` refuses `config.json` and won't overwrite an existing cluster file. `config.json` still loads unchanged. garage-tui with no flags still shows legacy-node-1/legacy-node-2 healthy. |
+| **A2** | Pre-install checks (§6.1), Linux paths only: platform with architecture-name mapping (§12), docker CLI/daemon/type, compose (plugin first), image manifest, existing container, ports (`ss`), disk, workdir, boot. Plus the user check (§4.3). | All pass on linux-node. Fail cases triggered at least once where it's safe and read-only (for example, pointing at a port that's in use, or a nonexistent docker path). |
+| **A3** | Install screens: user, deployment type (only 1 node enabled), settings, pre-install results, cluster name. | linux-node reaches "ready to install". |
+| **A4** | Single-node install end to end on linux-node (§7 steps 5–10): toml + compose (`user: "1004:1004"`, published ports), layout, health, smoke test, writing the cluster file, resume after Ctrl+C. | Healthy, smoke test passes, `garage-tui -cluster linux-node` shows the node and BUCKETS/KEYS work, `docker top garage` shows uid 1004 (not root), resume works, `config.json` unchanged. |
+| **A5** | Single-node uninstall on linux-node. | Container and image gone; data kept unless the type-to-confirm is completed; the cluster file is renamed, not deleted; `config.json` unchanged. Then reinstall once, to prove uninstall leaves a clean host. |
 
-After M6 the single-node install is complete. Please check it then before M7 begins, the same review point as at the end of Phase 1 and Phase 2.
+**Review point: end of Stage A.**
+
+### Stage B: single node on macOS, `mac-node-1` (urgent, second)
+
+| # | Milestone | Done when |
+|---|---|---|
+| **B0** | M0 checks for mac-node-1. You create the `garage` user (§4.2) and its Colima first. Then confirm every remaining **[verify in M0]**: the PATH and socket in a non-interactive SSH session, file ownership through Colima's mounts, writable mounts, and whether Colima's forwarded ports reach the LAN. Capture `docker info` for test fixtures. | Findings in §12; plan corrected before B1. |
+| **B1** | macOS branches of the pre-install checks: `lsof` port check, `dockerBin`/`dockerHost` discovery, Colima detection, mount check, reboot warning. | All pass on mac-node-1. |
+| **B2** | Single-node install and uninstall on mac-node-1 (repeat A4/A5 there). | Same acceptance as A4/A5, on mac-node-1. |
+
+**Review point: end of Stage B.** After this, the single-node install is complete on both platforms.
+
+### Stage C: two nodes, `mac-node-1` + `mac-node-2`
+
+| # | Milestone | Done when |
+|---|---|---|
+| **C0** | Set up mac-node-2 as in B0, and check that port 3901 is reachable between the two Macs. | Findings in §12. |
+| **C1** | 2-node install (§8): shared secret, peers, both nodes assigned in one layout change, RPC reachability check. | Healthy; smoke test passes; with one node stopped, reads still work and writes fail, observed and reported to you. |
+
+### Stage D: three nodes (not scheduled)
+
+Cluster stays writable with any one node stopped. Planned only once Stage C is done.
 
 ---
 
 ## 11. Risks
 
-- **A non-interactive SSH session's PATH and socket on macOS** (§6.1 checks 2–3) are the most likely first-run failure. Detecting and recording `dockerBin`/`dockerHost` is meant to handle it, but M0 needs to confirm it against a real Colima user.
+- **A non-interactive SSH session's PATH and socket on macOS** (§6.1 checks 2–3) are the most likely first-run failure. Detecting and recording `dockerBin`/`dockerHost` is meant to handle it, but B0 needs to confirm it against a real Colima user.
 - **File ownership through Colima's mounts** (§6.3) is the least certain part of keeping Garage non-root on macOS.
-- **Colima's port forwarding to the LAN** may only listen on localhost. That affects only multi-node macOS, but it's worth learning in M0 rather than at M7.
+- **Colima's port forwarding to the LAN** may only listen on localhost. That affects only multi-node macOS, but it's worth learning in B0 rather than at Stage C.
 - **Coming back after a reboot depends on your Docker/Colima setup**, which the tool deliberately doesn't manage. It warns (check 11) and offers a reboot test (step 9), but can't fix this itself.
-- **The Deno wizard and garage-tui overlap** while both can install. That ends once the 2-node path (M7) is done and you decide whether to retire the Deno install flow.
+- **The Deno wizard and garage-tui overlap** while both can install. That ends once the 2-node path (Stage C) is done and you decide whether to retire the Deno install flow.
+- **The Deno wizard can still overwrite `config.json`.** Its own install flow writes that path. Running a fresh `deno task dev` install while legacy-node-1/legacy-node-2 matters would replace those keys. Phase 3 can't guard against that, because it's the Deno code path, not garage-tui. The 2026-12-07 backup (§6.2) covers it for now.
+
+---
+
+## 12. M0 findings
+
+### linux-node (Ubuntu): 2026-12-07
+
+All checks were run read-only over SSH as `garage`. Nothing was written to the host, and no image was pulled.
+
+| Item | Result |
+|---|---|
+| Service user | `garage`, uid/gid 1004. Groups: `garage`, `users`, `docker`. No `sudo`/`adm`. Created by you per §4.1 |
+| SSH server | **OpenSSH** (`OpenSSH_9.6p1 Ubuntu-3ubuntu13.20`), not Tailscale SSH, so the `authorized_keys` route in §4.1 applies unchanged. Public-key auth only in practice (the server also offers `password`, but the user has none) |
+| Name resolution | `linux-node` resolves via MagicDNS to `100.100.195.11`. There is no `~/.ssh/config` entry and none is needed |
+| garage-tui's Go SSH client | **Works** as `garage@linux-node` with no config entry (`sshexec.NewClient` + `Run`, temporary probe test, since removed) |
+| 1 Platform | `Linux` / `x86_64`, Ubuntu 24.04.5 LTS |
+| 2 `docker` CLI in a non-interactive session | `/usr/bin/docker`, on the default PATH |
+| 3 Daemon | Reachable. Docker 29.10.1, `linux/x86_64`, default context, `DOCKER_HOST` unset |
+| 4 Docker type | **system** (security options: apparmor, seccomp, cgroupns; no `rootless`). §6.3 therefore uses `user: "1004:1004"` |
+| 5 Compose | `docker compose` v5.8.1. There is no standalone `docker-compose`, so the tool must use the plugin form |
+| 6 Image | `dxflrs/garage:v2.1.0` manifest includes `linux/amd64` |
+| 7 Existing `garage` container | None. No containers running at all |
+| 8 Ports 3900–3903 | Free |
+| 9 Disk | `$HOME` is on its own volume (`/dev/sdb`, mounted at `/home`), about 1.6 TiB free |
+| 10 Workdir | `/home/garage` writable. `~/garage` doesn't exist yet |
+| 11 Boot | `docker` and `containerd` both `enabled` |
+| Firewall | ufw inactive |
+
+**Plan corrections from linux-node:**
+- `uname -m` reports `x86_64`, but Docker manifests say `amd64` (and `aarch64` vs `arm64`). Check 6 needs an explicit architecture-name mapping and must not compare the strings directly.
+- Docker's own `{{.Architecture}}` also reports `x86_64`, so the same mapping applies to check 4's output.
+- `docker-compose` (v1) is absent here, as it is on any current Docker install. Keep the fallback, but prefer and test the `docker compose` plugin form first.
+
+**Still open, not specific to a host:** the exact `UpdateClusterLayout`/`ApplyClusterLayout` payloads (from the OpenAPI spec). Also all of mac-node-1/Colima.
