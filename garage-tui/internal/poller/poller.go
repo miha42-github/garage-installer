@@ -112,3 +112,18 @@ func Fetch(ctx context.Context, nodes []Node) Snapshot {
 	snap.ClusterErr = fmt.Errorf("no configured node answered GetClusterStatus (%d node(s) tried)", len(nodes))
 	return snap
 }
+
+// Unreachable is a NodeSource for a node that couldn't be connected to
+// at all (SSH failed). Every call returns the connection error, so the
+// node still appears on the NODES screen as unreachable instead of
+// silently disappearing from the dashboard.
+type Unreachable struct{ Err error }
+
+func (u Unreachable) GetClusterStatus(context.Context) (*garage.ClusterStatus, error) {
+	return nil, u.Err
+}
+func (u Unreachable) GetClusterHealth(context.Context) (*garage.ClusterHealth, error) {
+	return nil, u.Err
+}
+func (u Unreachable) ListBuckets(context.Context) ([]garage.Bucket, error) { return nil, u.Err }
+func (u Unreachable) ListKeys(context.Context) ([]garage.Key, error)       { return nil, u.Err }

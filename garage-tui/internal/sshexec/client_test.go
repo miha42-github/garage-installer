@@ -281,3 +281,20 @@ func TestJSONAPIWithPayload_BuildsCorrectCommand(t *testing.T) {
 		t.Errorf("command = %q, want suffix %q", receivedCmd, wantSuffix)
 	}
 }
+
+func TestDockerCommand(t *testing.T) {
+	cases := []struct {
+		bin, host, want string
+	}{
+		{"", "", "docker exec garage /garage json-api GetClusterStatus"},
+		{"/usr/bin/docker", "", "'/usr/bin/docker' exec garage /garage json-api GetClusterStatus"},
+		{"/opt/homebrew/bin/docker", "unix:///Users/garage/.colima/default/docker.sock",
+			"DOCKER_HOST='unix:///Users/garage/.colima/default/docker.sock' '/opt/homebrew/bin/docker' exec garage /garage json-api GetClusterStatus"},
+	}
+	for _, c := range cases {
+		cl := &Client{DockerBin: c.bin, DockerHost: c.host}
+		if got := cl.DockerCommand("exec garage /garage json-api GetClusterStatus"); got != c.want {
+			t.Errorf("DockerCommand(bin=%q host=%q) = %q, want %q", c.bin, c.host, got, c.want)
+		}
+	}
+}

@@ -95,6 +95,58 @@ type Model struct {
 
 	width, height int
 	quitting      bool
+
+	// Shell embedding: tabs restricts which tabs exist (Monitor shows
+	// OVERVIEW/NODES, Manage shows BUCKETS/KEYS); embedded makes q/Esc
+	// hand focus back to the shell instead of quitting; gen tags this
+	// model's poll/tick messages so a replaced model's in-flight polls are
+	// ignored rather than doubling up on the new one.
+	tabs     []tab
+	embedded bool
+	gen      uint64
+}
+
+var genCounter uint64
+
+// View modes for the shell.
+const (
+	ModeAll = iota
+	ModeMonitor
+	ModeManage
+)
+
+// NewEmbedded builds a dashboard for the shell. Switch what it shows with
+// SetMode; polling runs once per model regardless of mode.
+func NewEmbedded(nodes []poller.Node, interval time.Duration) Model {
+	genCounter++
+	m := Model{nodes: nodes, interval: interval, embedded: true, gen: genCounter}
+	m.SetMode(ModeMonitor)
+	return m
+}
+
+// SetMode picks which tabs are visible.
+func (m *Model) SetMode(mode int) {
+	switch mode {
+	case ModeMonitor:
+		m.tabs = []tab{tabOverview, tabNodes}
+	case ModeManage:
+		m.tabs = []tab{tabBuckets, tabKeys}
+	default:
+		m.tabs = tabOrder
+	}
+	for _, t := range m.tabs {
+		if t == m.activeTab {
+			return
+		}
+	}
+	m.activeTab = m.tabs[0]
+}
+
+func (m Model) visibleTabs() []tab {
+	if len(m.tabs) == 0 {
+		return tabOrder
+	}
+	return m.tabs
 }
 
 // NewModel builds the initial Model. interval is the polling period

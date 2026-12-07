@@ -1,6 +1,8 @@
-// Package config loads the cluster config file written by the Deno wizard
-// (src/wizard/services/configLoader.ts). This package only reads it — no
-// writer in Phase 1 (see PHASE_1_GARAGE_INSTALLER.md §2, deferred to Phase 3).
+// Package config loads cluster config files: the legacy one written by the
+// Deno wizard (src/wizard/services/configLoader.ts), and the per-cluster
+// files garage-tui's installer writes under ~/.garage-installer/clusters/
+// (PHASE_3_GARAGE_INSTALLER.md §6.2). The legacy file is read-only to this
+// package: see save.go.
 package config
 
 import (
@@ -11,9 +13,20 @@ import (
 )
 
 // Node mirrors one entry of GarageClusterFile.nodes in configLoader.ts.
+// Everything after Host was added in Phase 3 and is optional: absent
+// fields mean "behave exactly as for a Deno-wizard install" (the default
+// SSH user from ~/.ssh/config, `docker` on the PATH, the default socket).
 type Node struct {
 	Name string `json:"name"`
 	Host string `json:"host"`
+
+	SSHUser    string `json:"sshUser,omitempty"`
+	Platform   string `json:"platform,omitempty"`   // "linux" | "darwin"
+	Arch       string `json:"arch,omitempty"`       // Docker naming: "amd64" | "arm64"
+	DockerKind string `json:"dockerKind,omitempty"` // "system" | "rootless" | "colima"
+	DockerBin  string `json:"dockerBin,omitempty"`
+	DockerHost string `json:"dockerHost,omitempty"`
+	Workdir    string `json:"workdir,omitempty"`
 }
 
 // Ports mirrors GarageClusterFile.cluster.ports.
@@ -32,6 +45,7 @@ type Ports struct {
 type Cluster struct {
 	RPCSecret         string `json:"rpcSecret,omitempty"`
 	AdminToken        string `json:"adminToken,omitempty"`
+	MetricsToken      string `json:"metricsToken,omitempty"`
 	CapacityPerNode   string `json:"capacityPerNode,omitempty"`
 	DataDir           string `json:"dataDir,omitempty"`
 	MetaDir           string `json:"metaDir,omitempty"`
@@ -43,19 +57,32 @@ type Cluster struct {
 
 // GarageClusterFile mirrors configLoader.ts's GarageClusterFile interface.
 type GarageClusterFile struct {
-	Nodes       []Node  `json:"nodes"`
-	Cluster     Cluster `json:"cluster"`
-	InstalledAt string  `json:"installedAt,omitempty"`
+	ClusterName    string  `json:"clusterName,omitempty"`
+	DeploymentType string  `json:"deploymentType,omitempty"` // "single" | "dual" | "triple"
+	Nodes          []Node  `json:"nodes"`
+	Cluster        Cluster `json:"cluster"`
+	InstalledAt    string  `json:"installedAt,omitempty"`
 }
 
-// DefaultPath returns ~/.garage-installer/config.json, matching
-// src/wizard/services/paths.ts's getConfigPath().
-func DefaultPath() (string, error) {
+// BaseDir returns ~/.garage-installer.
+func BaseDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("resolving home directory: %w", err)
 	}
-	return filepath.Join(home, ".garage-installer", "config.json"), nil
+	return filepath.Join(home, ".garage-installer"), nil
+}
+
+// DefaultPath returns ~/.garage-installer/config.json, matching
+// src/wizard/services/paths.ts's getConfigPath(). This is the legacy,
+// Deno-wizard-owned file (legacy-node-1/legacy-node-2 today): Load reads it, Save
+// refuses to write it.
+func DefaultPath() (string, error) {
+	base, err := BaseDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "config.json"), nil
 }
 
 // Load reads and parses the cluster config file at path. If path is empty,

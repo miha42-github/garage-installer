@@ -37,7 +37,29 @@ type Client struct {
 	Port int
 	User string
 
+	// DockerBin/DockerHost select which docker CLI and daemon remote
+	// commands use (PHASE_3_GARAGE_INSTALLER.md §6.2). Empty means
+	// `docker` on the remote PATH and its default socket — exactly the
+	// Phase 1/2 behavior for the existing legacy-node-1/legacy-node-2 cluster.
+	DockerBin  string
+	DockerHost string
+
 	client *ssh.Client
+}
+
+// DockerCommand returns a remote command line running docker with args
+// (already shell-safe), honoring DockerBin/DockerHost.
+func (c *Client) DockerCommand(args string) string {
+	bin := c.DockerBin
+	if bin == "" {
+		bin = "docker"
+	} else {
+		bin = shellQuoteSingle(bin)
+	}
+	if c.DockerHost != "" {
+		return "DOCKER_HOST=" + shellQuoteSingle(c.DockerHost) + " " + bin + " " + args
+	}
+	return bin + " " + args
 }
 
 // NewClient connects to alias (typically a node's config.json `host`
@@ -212,7 +234,7 @@ func buildAuthMethods(identityFiles []string) ([]ssh.AuthMethod, error) {
 // payload and returns its raw stdout. A hard timeout bounds the call so a
 // dead node can't hang the caller (PHASE_1_GARAGE_INSTALLER.md §5).
 func (c *Client) JSONAPI(ctx context.Context, verb string) ([]byte, error) {
-	return c.Run(ctx, fmt.Sprintf("docker exec garage /garage json-api %s", verb))
+	return c.Run(ctx, c.DockerCommand("exec garage /garage json-api "+verb))
 }
 
 // JSONAPIWithPayload runs `docker exec garage /garage json-api <verb>
@@ -225,8 +247,12 @@ func (c *Client) JSONAPI(ctx context.Context, verb string) ([]byte, error) {
 // against arbitrary characters, not just the trusted fixed strings
 // Phase 1 ever sent.
 func (c *Client) JSONAPIWithPayload(ctx context.Context, verb string, payload []byte) ([]byte, error) {
-	return c.Run(ctx, fmt.Sprintf("docker exec garage /garage json-api %s %s", verb, shellQuoteSingle(string(payload))))
+	return c.Run(ctx, c.DockerCommand("exec garage /garage json-api "+verb+" "+shellQuoteSingle(string(payload))))
 }
+
+// ShellQuote is shellQuoteSingle for callers outside this package that
+// build remote command lines (internal/install).
+func ShellQuote(s string) string { return shellQuoteSingle(s) }
 
 // shellQuoteSingle wraps s in single quotes for safe inclusion in a POSIX
 // shell command line, escaping any literal single quotes it contains
@@ -241,6 +267,41 @@ func shellQuoteSingle(s string) string {
 // noise to stderr even on success — see the real captures in
 // PHASE_1_GARAGE_INSTALLER.md §1) but included in the error on failure.
 func (c *Client) Run(ctx context.Context, command string) ([]byte, error) {
+	return c.run(ctx, command, nil)
+}
+
+// RunInput is Run with stdin. Installer uses it to write files whose
+// contents include secrets (garage.toml): stdin never shows up in the
+// remote process list or shell history, unlike a command-line argument.
+func (c *Client) RunInput(ctx context.Context, command string, stdin []byte) ([]byte, error) {
+	return c.run(ctx, command, stdin)
+}
+
+// Dial opens a TCP connection from the remote host to addr, tunnelled
+// through this SSH connection (like `ssh -L`). The installer's smoke test
+// uses it to reach Garage's S3 port as 127.0.0.1 on the node, so it works
+// even when that port isn't reachable from the operator's machine.
+func (c *Client) Dial(network, addr string) (net.Conn, error) {
+	if c.client == nil {
+		return nil, fmt.Errorf("ssh client for %s is not connected", c.Host)
+	}
+	return c.client.Dial(network, addr)
+}
+
+// RemoteIP is the IP address this connection actually reached (after
+// ~/.ssh/config and DNS/MagicDNS resolution).
+func (c *Client) RemoteIP() string {
+	if c.client == nil {
+		return ""
+	}
+	if tcp, ok := c.client.RemoteAddr().(*net.TCPAddr); ok {
+		return tcp.IP.String()
+	}
+	host, _, _ := net.SplitHostPort(c.client.RemoteAddr().String())
+	return host
+}
+
+func (c *Client) run(ctx context.Context, command string, stdin []byte) ([]byte, error) {
 	if c.client == nil {
 		return nil, fmt.Errorf("ssh client for %s is not connected", c.Host)
 	}
@@ -254,6 +315,9 @@ func (c *Client) Run(ctx context.Context, command string) ([]byte, error) {
 	var stdout, stderr bytes.Buffer
 	session.Stdout = &stdout
 	session.Stderr = &stderr
+	if stdin != nil {
+		session.Stdin = bytes.NewReader(stdin)
+	}
 
 	deadline := DefaultTimeout
 	if dl, ok := ctx.Deadline(); ok {
@@ -296,7 +360,7 @@ func (c *Client) Reconnect() error {
 	if c.client != nil {
 		_ = c.client.Close()
 	}
-	fresh, err := NewClient(c.Host, c.Port, c.User)
+	fresh, err := NewClient(c.Host, c.Port, c.User) // DockerBin/DockerHost stay on c
 	if err != nil {
 		c.client = nil
 		return err

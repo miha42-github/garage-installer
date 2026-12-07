@@ -222,3 +222,47 @@ func (c *Client) DenyBucketKey(ctx context.Context, bucketID, keyID string, perm
 	req := bucketKeyPermChangeRequest{BucketID: bucketID, AccessKeyID: keyID, Permissions: perm}
 	return c.callWithPayload(ctx, "DenyBucketKey", req, nil)
 }
+
+// --- Phase 3: cluster layout (installer) ---
+//
+// Payload shapes come from Garage's admin API v2 OpenAPI spec
+// (PHASE_3_GARAGE_INSTALLER.md §12), not from probing a live cluster.
+
+// GetClusterLayout runs `json-api GetClusterLayout`.
+func (c *Client) GetClusterLayout(ctx context.Context) (*ClusterLayout, error) {
+	var l ClusterLayout
+	if err := c.call(ctx, "GetClusterLayout", &l); err != nil {
+		return nil, err
+	}
+	return &l, nil
+}
+
+// AssignRole stages a storage role for node id. It does not apply it:
+// call ApplyClusterLayout with the next version.
+func (c *Client) AssignRole(ctx context.Context, id, zone string, capacityBytes int64) (*ClusterLayout, error) {
+	if err := requireNonBlank("node id", id); err != nil {
+		return nil, err
+	}
+	if err := requireNonBlank("zone", zone); err != nil {
+		return nil, err
+	}
+	if capacityBytes <= 0 {
+		return nil, fmt.Errorf("capacity must be positive, got %d", capacityBytes)
+	}
+	req := assignRoleRequest{Roles: []assignRole{{ID: id, Zone: zone, Capacity: capacityBytes, Tags: []string{}}}}
+	var l ClusterLayout
+	if err := c.callWithPayload(ctx, "UpdateClusterLayout", req, &l); err != nil {
+		return nil, err
+	}
+	return &l, nil
+}
+
+// ApplyClusterLayout applies staged changes as layout version version,
+// which must be exactly the current version + 1 (Garage's own safety
+// check).
+func (c *Client) ApplyClusterLayout(ctx context.Context, version int64) error {
+	if version < 1 {
+		return fmt.Errorf("layout version must be at least 1, got %d", version)
+	}
+	return c.callWithPayload(ctx, "ApplyClusterLayout", applyLayoutRequest{Version: version}, nil)
+}

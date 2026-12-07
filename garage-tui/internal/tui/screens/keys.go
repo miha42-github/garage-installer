@@ -42,17 +42,19 @@ func Keys(width int, snap poller.Snapshot, hasSnapshot bool, selected int) strin
 		if k.Expiration != nil {
 			expiry = k.Expiration.Format("2006-01-02 15:04")
 			if k.Expired {
-				expiry = style.Err.Render(expiry + " (expired)")
+				expiry += " (expired)"
+				if i != selected {
+					expiry = style.Err.Render(expiry)
+				}
 			}
 		}
 		name := k.Name
 		if len(name) > nameWidth {
 			name = name[:nameWidth-1] + "…"
 		}
-		cursor := "  "
-		line := fmt.Sprintf("%s %-*s %-27s %-18s %s", cursor, nameWidth, name, k.ID, k.Created.Format("2006-01-02 15:04"), expiry)
+		line := fmt.Sprintf("   %-*s %-27s %-18s %s", nameWidth, name, k.ID, k.Created.Format("2006-01-02 15:04"), expiry)
 		if i == selected {
-			line = style.Title.Render(fmt.Sprintf("%s %-*s %-27s %-18s %s", "▸", nameWidth, name, k.ID, k.Created.Format("2006-01-02 15:04"), expiry))
+			line = style.SelectRow(line, width-8)
 		}
 		b.WriteString(line)
 		b.WriteString("\n")
