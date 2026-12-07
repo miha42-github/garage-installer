@@ -13,6 +13,7 @@ import (
 
 	"garage-tui/internal/clusterconn"
 	"garage-tui/internal/config"
+	"garage-tui/internal/hoststats"
 	"garage-tui/internal/metrics"
 	"garage-tui/internal/poller"
 )
@@ -34,6 +35,8 @@ type monitorNode struct {
 	Error        *string            `json:"error"`
 	Metrics      *metrics.NodeStats `json:"metrics"`
 	MetricsError *string            `json:"metricsError"`
+	Host         *hoststats.Stats   `json:"host"`
+	HostError    *string            `json:"hostError"`
 }
 
 func errString(err error) *string {
@@ -54,6 +57,7 @@ func toLine(cluster string, snap poller.Snapshot) monitorLine {
 		l.Nodes = append(l.Nodes, monitorNode{
 			Alias: r.Alias, Reachable: r.Err == nil, Error: errString(r.Err),
 			Metrics: r.Metrics, MetricsError: errString(r.MetricsErr),
+			Host: r.Host, HostError: errString(r.HostErr),
 		})
 	}
 	return l
