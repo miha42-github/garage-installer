@@ -21,17 +21,21 @@ import (
 // monitorLine is one poll of `garage-tui monitor --json`. Missing values
 // are null, never 0 (PHASE_4 §5). No secrets are ever included.
 type monitorLine struct {
-	At           time.Time     `json:"at"`
-	Cluster      string        `json:"cluster"`
-	ClusterError *string       `json:"clusterError"`
-	Buckets      *int          `json:"buckets"`
-	Keys         *int          `json:"keys"`
-	Nodes        []monitorNode `json:"nodes"`
+	At      time.Time `json:"at"`
+	Cluster string    `json:"cluster"`
+	// The admin API is polled less often (PHASE_4 §3.3); when a line
+	// didn't fetch it, its fields below are null.
+	StatusFetched bool          `json:"statusFetched"`
+	ListsFetched  bool          `json:"listsFetched"`
+	ClusterError  *string       `json:"clusterError"`
+	Buckets       *int          `json:"buckets"`
+	Keys          *int          `json:"keys"`
+	Nodes         []monitorNode `json:"nodes"`
 }
 
 type monitorNode struct {
 	Alias        string             `json:"alias"`
-	Reachable    bool               `json:"reachable"`
+	Reachable    *bool              `json:"reachable"`
 	Error        *string            `json:"error"`
 	Metrics      *metrics.NodeStats `json:"metrics"`
 	MetricsError *string            `json:"metricsError"`
@@ -48,14 +52,20 @@ func errString(err error) *string {
 }
 
 func toLine(cluster string, snap poller.Snapshot) monitorLine {
-	l := monitorLine{At: snap.FetchedAt, Cluster: cluster, ClusterError: errString(snap.ClusterErr), Nodes: []monitorNode{}}
-	if snap.ClusterErr == nil {
+	l := monitorLine{At: snap.FetchedAt, Cluster: cluster, StatusFetched: snap.StatusFetched, ListsFetched: snap.ListsFetched,
+		ClusterError: errString(snap.ClusterErr), Nodes: []monitorNode{}}
+	if snap.ListsFetched && snap.ClusterErr == nil {
 		b, k := len(snap.Buckets), len(snap.Keys)
 		l.Buckets, l.Keys = &b, &k
 	}
 	for _, r := range snap.NodeResults {
+		var reachable *bool
+		if snap.StatusFetched {
+			ok := r.Err == nil
+			reachable = &ok
+		}
 		l.Nodes = append(l.Nodes, monitorNode{
-			Alias: r.Alias, Reachable: r.Err == nil, Error: errString(r.Err),
+			Alias: r.Alias, Reachable: reachable, Error: errString(r.Err),
 			Metrics: r.Metrics, MetricsError: errString(r.MetricsErr),
 			Host: r.Host, HostError: errString(r.HostErr),
 		})
@@ -135,6 +145,7 @@ func monitorJSON(ctx context.Context, out io.Writer, name, path string, interval
 		}
 	}()
 	enc := json.NewEncoder(out)
+	var lastStatus, lastLists time.Time
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	for i := 0; count == 0 || i < count; i++ {
@@ -145,9 +156,16 @@ func monitorJSON(ctx context.Context, out io.Writer, name, path string, interval
 			case <-tick.C:
 			}
 		}
+		opts := poller.DefaultCadence.Due(time.Now(), lastStatus, lastLists)
 		pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		snap := poller.Fetch(pctx, nodes)
+		snap := poller.FetchWith(pctx, nodes, opts)
 		cancel()
+		if snap.StatusFetched {
+			lastStatus = snap.FetchedAt
+		}
+		if snap.ListsFetched {
+			lastLists = snap.FetchedAt
+		}
 		if ctx.Err() != nil {
 			return nil
 		}

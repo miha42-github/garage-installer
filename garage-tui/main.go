@@ -31,7 +31,7 @@ func main() {
 
 	configPath := flag.String("config", "", "preselect a cluster config file")
 	clusterName := flag.String("cluster", "", "preselect ~/.garage-installer/clusters/<name>.json")
-	interval := flag.Duration("interval", 5*time.Second, "polling interval")
+	interval := flag.Duration("interval", 2*time.Second, "polling interval for metrics (1s-10s; +/- in Monitor)")
 	flag.Usage = usage
 	flag.Parse()
 	if *configPath != "" && *clusterName != "" {
@@ -44,7 +44,7 @@ func main() {
 func usage() {
 	fmt.Fprint(os.Stderr, `garage-tui: install, monitor and manage Garage clusters
 
-  garage-tui [-cluster NAME | -config FILE] [-interval 5s]
+  garage-tui [-cluster NAME | -config FILE] [-interval 2s]
       Open the shell. Without flags the legacy ~/.garage-installer/config.json
       cluster is selected if it exists.
 
@@ -57,7 +57,9 @@ func usage() {
 
   garage-tui monitor --json [-cluster NAME | -config FILE] [-i 2s] [-n 0]
       Print one JSON object per poll (metrics, rates, health) without the TUI.
-      -n 0 runs until Ctrl+C. The first poll has no rates yet (null).
+      -n 0 runs until Ctrl+C. The first poll has no rates yet (null). Status
+      is fetched every 5s and buckets/keys every 15s; in between those
+      fields are null and statusFetched/listsFetched are false.
 `)
 }
 
@@ -87,7 +89,7 @@ func runInstall(args []string) int {
 		return 2
 	}
 	if !*silent {
-		return runShell(shell.Options{Interval: 5 * time.Second, StartIn: "install"})
+		return runShell(shell.Options{Interval: 2 * time.Second, StartIn: "install"})
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)

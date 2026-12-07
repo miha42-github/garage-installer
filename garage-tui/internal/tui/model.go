@@ -6,6 +6,7 @@
 package tui
 
 import (
+	"garage-tui/internal/history"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -104,6 +105,14 @@ type Model struct {
 	tabs     []tab
 	embedded bool
 	gen      uint64
+
+	// Phase 4 monitoring: history behind the OVERVIEW tiles, how they're
+	// drawn (`v`) and over what window (`w`), and when the slower admin
+	// API data was last fetched (poller.Cadence).
+	hist                      *history.Set
+	window                    time.Duration
+	tileStyle                 screens.TileStyle
+	lastStatusAt, lastListsAt time.Time
 }
 
 var genCounter uint64
@@ -119,7 +128,7 @@ const (
 // SetMode; polling runs once per model regardless of mode.
 func NewEmbedded(nodes []poller.Node, interval time.Duration) Model {
 	genCounter++
-	m := Model{nodes: nodes, interval: interval, embedded: true, gen: genCounter}
+	m := Model{nodes: nodes, interval: interval, embedded: true, gen: genCounter, hist: history.NewSet(), window: 5 * time.Minute}
 	m.SetMode(ModeMonitor)
 	return m
 }
@@ -152,7 +161,7 @@ func (m Model) visibleTabs() []tab {
 // NewModel builds the initial Model. interval is the polling period
 // (PHASE_1_GARAGE_INSTALLER.md's plan default is 5s).
 func NewModel(nodes []poller.Node, interval time.Duration) Model {
-	return Model{nodes: nodes, interval: interval}
+	return Model{nodes: nodes, interval: interval, hist: history.NewSet(), window: 5 * time.Minute}
 }
 
 func (m *Model) appendEvent(line string) {

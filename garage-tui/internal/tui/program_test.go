@@ -23,7 +23,7 @@ func TestProgram_FullLifecycle(t *testing.T) {
 	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(120, 40))
 
 	teatest.WaitFor(t, tm.Output(), func(out []byte) bool {
-		return strings.Contains(string(out), "CLUSTER HEALTH")
+		return strings.Contains(string(out), "S3 REQUESTS")
 	}, teatest.WithDuration(2*time.Second))
 
 	tm.Type("2")

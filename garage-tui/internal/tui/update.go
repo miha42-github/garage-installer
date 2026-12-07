@@ -46,10 +46,20 @@ func (m Model) Init() tea.Cmd {
 	return m.pollCmd()
 }
 
+// pollCmd polls on the PHASE_4 §3.3 cadence: metrics and host stats
+// every time, the admin API's status every 5 s, buckets/keys every 15 s.
 func (m Model) pollCmd() tea.Cmd {
+	return m.fetchCmd(poller.DefaultCadence.Due(time.Now(), m.lastStatusAt, m.lastListsAt))
+}
+
+// fullPollCmd fetches everything now: after a mutation the user expects
+// the lists to reflect it straight away.
+func (m Model) fullPollCmd() tea.Cmd { return m.fetchCmd(poller.All) }
+
+func (m Model) fetchCmd(opts poller.Options) tea.Cmd {
 	nodes, gen := m.nodes, m.gen
 	return func() tea.Msg {
-		snap := poller.Fetch(context.Background(), nodes)
+		snap := poller.FetchWith(context.Background(), nodes, opts)
 		return taggedMsg{gen, snapshotMsg(snap)}
 	}
 }
@@ -137,6 +147,26 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.switchTab(0, int(msg.String()[0]-'1'))
 		case "tab", "right":
 			return m.switchTab(1, -1)
+		case "v":
+			if m.monitorTab() {
+				m.tileStyle = (m.tileStyle + 1) % 3
+			}
+			return m, nil
+		case "w":
+			if m.monitorTab() {
+				m.window = nextWindow(m.window)
+			}
+			return m, nil
+		case "+", "=":
+			if m.monitorTab() && m.interval < maxInterval {
+				m.interval += time.Second
+			}
+			return m, nil
+		case "-", "_":
+			if m.monitorTab() && m.interval > minInterval {
+				m.interval -= time.Second
+			}
+			return m, nil
 		case "shift+tab", "left":
 			return m.switchTab(-1, -1)
 		default:
@@ -151,12 +181,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case snapshotMsg:
 		snap := poller.Snapshot(msg)
+		if m.hist != nil {
+			screens.RecordTiles(m.hist, snap)
+		}
 		m.snapshot = mergeSnapshot(m.snapshot, snap)
-		if snap.ClusterErr == nil {
-			m.lastGoodAt = snap.FetchedAt
+		if snap.StatusFetched {
+			m.lastStatusAt = snap.FetchedAt
+			if snap.ClusterErr == nil {
+				m.lastGoodAt = snap.FetchedAt
+			}
+			m.appendEvent(summarizeSnapshot(snap))
+		}
+		if snap.ListsFetched {
+			m.lastListsAt = snap.FetchedAt
 		}
 		m.hasSnapshot = true
-		m.appendEvent(summarizeSnapshot(snap))
 		// The bucket/key lists can shrink (a delete this session
 		// performed, or one made elsewhere) — re-clamp so the selection
 		// index never points past the end of the list screens.Buckets /
@@ -174,7 +213,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Refresh immediately rather than waiting up to `interval`
 			// for the next scheduled poll, so the list the user is
 			// looking at reflects what they just did.
-			return m, m.pollCmd()
+			return m, m.fullPollCmd()
 		}
 		return m, nil
 
@@ -193,7 +232,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				SecretAccessKey: msg.created.SecretAccessKey,
 			})
 		}
-		return m, m.pollCmd()
+		return m, m.fullPollCmd()
 
 	case guidedUserResultMsg:
 		m.appendEvent(msg.summary())
@@ -208,7 +247,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				SecretAccessKey: msg.created.SecretAccessKey,
 			})
 		}
-		return m, m.pollCmd()
+		return m, m.fullPollCmd()
 
 	case permissionResultMsg:
 		m.appendEvent(msg.summary())
@@ -545,8 +584,26 @@ func (m Model) handleDialogKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // cluster-wide data was last known good instead of wiping it to nil. This
 // is the concrete mechanism behind PHASE_1_GARAGE_INSTALLER.md §4's "never
 // blank the screen" rule.
+//
+// Since Phase 4 a poll may also skip the admin API or the lists
+// (poller.Options): whatever it didn't fetch carries over unchanged,
+// including each node's admin-API reachability (Err).
 func mergeSnapshot(old, next poller.Snapshot) poller.Snapshot {
-	merged := next // NodeResults, ClusterErr, FetchedAt always come from the latest poll
+	merged := next // metrics, host stats and FetchedAt always come from the latest poll
+	if !next.StatusFetched {
+		merged.Status, merged.Health, merged.ClusterErr = old.Status, old.Health, old.ClusterErr
+		prevErr := map[string]error{}
+		for _, r := range old.NodeResults {
+			prevErr[r.Alias] = r.Err
+		}
+		merged.NodeResults = append([]poller.NodeResult(nil), next.NodeResults...)
+		for i := range merged.NodeResults {
+			merged.NodeResults[i].Err = prevErr[merged.NodeResults[i].Alias]
+		}
+	}
+	if !next.ListsFetched {
+		merged.Buckets, merged.Keys = old.Buckets, old.Keys
+	}
 	if next.ClusterErr != nil {
 		merged.Status = old.Status
 		merged.Health = old.Health
@@ -574,3 +631,23 @@ func summarizeSnapshot(snap poller.Snapshot) string {
 	}
 	return fmt.Sprintf("[%s] poll ok, all nodes reachable", ts)
 }
+
+// Poll interval bounds for +/- (PHASE_4 §3.3).
+const (
+	minInterval = time.Second
+	maxInterval = 10 * time.Second
+)
+
+// windows are what `w` cycles through.
+var windows = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
+
+func nextWindow(d time.Duration) time.Duration {
+	for i, w := range windows {
+		if w == d {
+			return windows[(i+1)%len(windows)]
+		}
+	}
+	return windows[0]
+}
+
+func (m Model) monitorTab() bool { return m.activeTab == tabOverview || m.activeTab == tabNodes }

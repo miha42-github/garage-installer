@@ -78,7 +78,7 @@ func TestTabSwitch_EachTabRendersItsOwnContentOnly(t *testing.T) {
 	m = drive(t, m, snapshotMsg(poller.Fetch(context.Background(), m.nodes)))
 
 	unique := map[tab]string{
-		tabOverview: "CLUSTER HEALTH",
+		tabOverview: "S3 REQUESTS",
 		tabNodes:    "GARAGE UP",
 		tabBuckets:  "ALIAS",
 		tabKeys:     "EXPIRES",
@@ -145,7 +145,7 @@ func TestFailedPoll_KeepsLastGoodDataVisible(t *testing.T) {
 	m.width = 120
 
 	m = drive(t, m, snapshotMsg(poller.Fetch(context.Background(), m.nodes)))
-	if !strings.Contains(m.View().Content, "HEALTHY") {
+	if !strings.Contains(m.View().Content, "● healthy") {
 		t.Fatalf("expected healthy content after first poll:\n%s", m.View().Content)
 	}
 
@@ -156,8 +156,8 @@ func TestFailedPoll_KeepsLastGoodDataVisible(t *testing.T) {
 	m = drive(t, m, snapshotMsg(poller.Fetch(context.Background(), m.nodes)))
 
 	content := m.View().Content
-	if !strings.Contains(content, "HEALTHY") {
-		t.Errorf("after a failed poll, last-known-good HEALTHY status vanished:\n%s", content)
+	if !strings.Contains(content, "● healthy") {
+		t.Errorf("after a failed poll, last-known-good healthy status vanished:\n%s", content)
 	}
 	if !strings.Contains(content, "no configured node answered") {
 		t.Errorf("after a failed poll, no error banner shown:\n%s", content)
@@ -193,5 +193,64 @@ func TestQuit_ProducesEmptyView(t *testing.T) {
 	}
 	if m.View().Content != "" {
 		t.Errorf("View().Content after quit = %q, want empty", m.View().Content)
+	}
+}
+
+// A metrics-only poll (Phase 4 cadence) must not wipe the admin API's
+// data or flip a node's reachability; it only refreshes what it fetched.
+func TestMetricsOnlyPollKeepsAdminData(t *testing.T) {
+	m := NewModel(healthyNodes(), 5*time.Second)
+	m.width = 120
+	m = drive(t, m, snapshotMsg(poller.Fetch(context.Background(), m.nodes)))
+	before := len(m.events)
+
+	m.nodes = degradedNodes() // would fail every admin call
+	m = drive(t, m, snapshotMsg(poller.FetchWith(context.Background(), m.nodes, poller.Options{})))
+	if m.snapshot.Health == nil || m.snapshot.ClusterErr != nil || len(m.snapshot.Buckets) == 0 {
+		t.Errorf("metrics-only poll changed admin data: %+v", m.snapshot)
+	}
+	for _, r := range m.snapshot.NodeResults {
+		if r.Err != nil {
+			t.Errorf("%s marked unreachable by a poll that didn't ask", r.Alias)
+		}
+	}
+	if len(m.events) != before {
+		t.Error("metrics-only poll added an event-log line")
+	}
+	if m.lastStatusAt.IsZero() || m.lastListsAt.IsZero() {
+		t.Error("full poll didn't record when status/lists were fetched")
+	}
+}
+
+func TestCadence(t *testing.T) {
+	c := poller.DefaultCadence
+	t0 := time.Unix(1000, 0)
+	if o := c.Due(t0, time.Time{}, time.Time{}); !o.Status || !o.Lists {
+		t.Errorf("first poll = %+v", o)
+	}
+	if o := c.Due(t0.Add(2*time.Second), t0, t0); o.Status || o.Lists {
+		t.Errorf("2s later = %+v", o)
+	}
+	if o := c.Due(t0.Add(6*time.Second), t0, t0); !o.Status || o.Lists {
+		t.Errorf("6s later = %+v", o)
+	}
+	if o := c.Due(t0.Add(16*time.Second), t0.Add(10*time.Second), t0); !o.Status || !o.Lists {
+		t.Errorf("16s later = %+v", o)
+	}
+}
+
+func TestMonitorKeys(t *testing.T) {
+	m := NewModel(healthyNodes(), 2*time.Second)
+	m = drive(t, m, tea.KeyPressMsg{Code: 'v', Text: "v"})
+	m = drive(t, m, tea.KeyPressMsg{Code: 'w', Text: "w"})
+	m = drive(t, m, tea.KeyPressMsg{Code: '+', Text: "+"})
+	if m.tileStyle != 1 || m.window != 15*time.Minute || m.interval != 3*time.Second {
+		t.Errorf("style=%v window=%v interval=%v", m.tileStyle, m.window, m.interval)
+	}
+	for i := 0; i < 20; i++ {
+		m = drive(t, m, tea.KeyPressMsg{Code: '-', Text: "-"})
+	}
+	if m.interval != time.Second {
+		t.Errorf("interval floor = %v", m.interval)
 	}
 }

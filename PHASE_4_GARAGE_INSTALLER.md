@@ -1,6 +1,6 @@
 # Phase 4 Plan — Monitoring v2 (Prometheus + host stats, htop/macmon-style)
 
-**Status:** M1–M3 done (2026-12-07); notes in §10–§12. M4–M6 not started.
+**Status:** M1–M4 done (2026-12-07); notes in §10–§13. M5–M6 not started.
 
 Phase 1 gave `garage-tui` a status dashboard built on the admin API: node
 up/down, health, partitions, buckets and keys. That answers *"is it up?"*.
@@ -426,3 +426,47 @@ unreachable over SSH.
    replaces it with the tiles.
 5. Only Linux hosts are read. macOS nodes report "host stats aren't
    supported on Darwin yet" until M6.
+
+## 13. M4 notes (2026-12-07)
+
+**Built.**
+- **Poll timing split.** `poller.Options` and `Cadence` (§3.3): metrics +
+  host stats on every tick, status/health every 5 s, buckets/keys every
+  15 s, and everything straight after a bucket/key change.
+  `mergeSnapshot` carries over whatever a poll didn't fetch, including
+  each node's admin-API reachability, and the event log only gets a line
+  on status polls. The shell's default interval is now 2 s; `+`/`-` set
+  1–10 s. `monitor --json` uses the same timing, with `statusFetched` /
+  `listsFetched` and `null` admin fields in between.
+- **`internal/history`.** 15 minutes per series in memory, gaps kept as
+  gaps; `Summarize` (last/avg/max) and a 2-row block `Sparkline` (the
+  highest value per column; empty columns stay blank).
+- **OVERVIEW tiles** (`screens.Tiles`), 2×3 grid, or 3×2 when narrow:
+  - S3 requests;
+  - S3 latency p95 (worst node; yellow > 250 ms, red > 1 s);
+  - S3 errors (yellow > 0, red > 1 % of requests);
+  - disk I/O (r/w, busy % colour);
+  - network;
+  - resync (yellow only when the queue has been above zero and not
+    falling for a minute; red on failed blocks).
+  - `v` switches graph / bar ("% of peak") / text; `w` switches
+    1m / 5m / 15m.
+  - The old Overview panel became a one-line footer: nodes, buckets/keys,
+    and the stale-data banner.
+
+**Acceptance.** I ran `TestLiveMetricsLoad` against linux-node while
+the shell was on OVERVIEW. Requests, latency, errors (the deliberate
+404), disk, network and resync all moved within one or two polls.
+
+**Findings.**
+1. **A metrics-only poll takes ~2 s** against linux-node over
+   Tailscale; a status poll ~3 s; the first full poll ~6 s. On the LAN
+   it's faster. The 2 s default is about the floor over Tailscale.
+2. **S3 p95 is Garage's server-side time**, which includes receiving the
+   body. Over the slow SSH tunnel a 2 MiB PUT showed ~1.9–2.9 s. It's
+   honest, but don't read it as disk latency.
+3. **The resync queue rises briefly after deletes**, even on a 1-node
+   cluster (up to 6 here, then drains). The trend rule avoids flagging
+   that.
+4. **espresso-1 has steady S3 traffic** (~0.7 req/s average, the vault
+   buckets), so its tiles are live even when idle-looking.
