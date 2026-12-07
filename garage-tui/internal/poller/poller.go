@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"garage-tui/internal/garage"
+	"garage-tui/internal/hoststats"
 	"garage-tui/internal/metrics"
 )
 
@@ -31,6 +32,11 @@ type NodeResult struct {
 	// the admin API.
 	Metrics    *metrics.NodeStats
 	MetricsErr error
+
+	// Host is the node's CPU/memory/network/disk and Garage container
+	// (PHASE_4 §3.2); nil when the node has no collector or it failed.
+	Host    *hoststats.Stats
+	HostErr error
 }
 
 // Snapshot is one poll cycle's result. Cluster-wide data (Health, Buckets,
@@ -70,12 +76,19 @@ type MetricsSource interface {
 	Poll(ctx context.Context) (*metrics.NodeStats, error)
 }
 
-// Node pairs a configured node's alias with its clients. Metrics may be
-// nil (unreachable nodes, tests).
+// HostSource polls one node's host stats; *hoststats.Collector is the
+// real one.
+type HostSource interface {
+	Poll(ctx context.Context) (*hoststats.Stats, error)
+}
+
+// Node pairs a configured node's alias with its clients. Metrics and
+// Host may be nil (unreachable nodes, unsupported platforms, tests).
 type Node struct {
 	Alias   string
 	Source  NodeSource
 	Metrics MetricsSource
+	Host    HostSource
 }
 
 // Fetch polls every node concurrently. Per-node status queries always run
@@ -100,6 +113,13 @@ func Fetch(ctx context.Context, nodes []Node) Snapshot {
 				go func() {
 					defer mwg.Done()
 					res.Metrics, res.MetricsErr = n.Metrics.Poll(ctx)
+				}()
+			}
+			if n.Host != nil {
+				mwg.Add(1)
+				go func() {
+					defer mwg.Done()
+					res.Host, res.HostErr = n.Host.Poll(ctx)
 				}()
 			}
 			status, err := n.Source.GetClusterStatus(ctx)

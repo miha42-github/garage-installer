@@ -42,7 +42,21 @@ func (m Model) View() tea.View {
 // tab (or dialog) and event log. The shell renders this inside its own
 // frame.
 func (m Model) Content(width int) string {
-	return lipgloss.JoinVertical(lipgloss.Left, renderTabBar(width, m.visibleTabs(), m.activeTab), m.renderBody(width), renderEventLog(width, m.events))
+	parts := []string{renderTabBar(width, m.visibleTabs(), m.activeTab)}
+	if m.showMeters() {
+		parts = append(parts, lipgloss.NewStyle().PaddingLeft(1).Render(screens.MeterStrip(width-5, m.snapshot)))
+	}
+	parts = append(parts, m.renderBody(width), renderEventLog(width, m.events))
+	return lipgloss.JoinVertical(lipgloss.Left, parts...)
+}
+
+// showMeters: the meter strip heads the Monitor tabs once there's data,
+// and gives way on short terminals (PHASE_4 §4.1).
+func (m Model) showMeters() bool {
+	if !m.hasSnapshot || m.dialog != dialogNone || (m.height > 0 && m.height < 30) {
+		return false
+	}
+	return m.activeTab == tabOverview || m.activeTab == tabNodes
 }
 
 // Hint is the key help for the shell's footer.

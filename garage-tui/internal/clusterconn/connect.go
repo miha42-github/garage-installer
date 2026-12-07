@@ -9,6 +9,7 @@ import (
 
 	"garage-tui/internal/config"
 	"garage-tui/internal/garage"
+	"garage-tui/internal/hoststats"
 	"garage-tui/internal/metrics"
 	"garage-tui/internal/poller"
 	"garage-tui/internal/sshexec"
@@ -36,14 +37,33 @@ func Connect(cfg *config.GarageClusterFile) (nodes []poller.Node, clients []*ssh
 		}
 		cl.DockerBin, cl.DockerHost = n.DockerBin, n.DockerHost
 		clients = append(clients, cl)
-		nodes = append(nodes, poller.Node{
+		node := poller.Node{
 			Alias:   n.Host,
 			Source:  garage.New(cl),
 			Metrics: &metrics.Scraper{Dialer: cl, AdminPort: port, Token: cfg.Cluster.MetricsToken},
-		})
+		}
+		if n.Platform != "darwin" { // macOS host stats come in Phase 4 M6
+			node.Host = &hoststats.Collector{Runner: cl, DockerCommand: cl.DockerCommand, DataDir: dataDir(cfg, n), Container: "garage"}
+		}
+		nodes = append(nodes, node)
 	}
 	if len(clients) == 0 {
 		return nodes, nil, fmt.Errorf("couldn't reach any node: %s", strings.Join(errs, "; "))
 	}
 	return nodes, clients, nil
+}
+
+// dataDir is where Garage keeps object data on the node, used to find
+// the disk whose I/O we show. garage-tui installs put it in
+// <workdir>/data; the legacy file records it as cluster.dataDir.
+func dataDir(cfg *config.GarageClusterFile, n config.Node) string {
+	switch {
+	case n.Workdir != "":
+		return strings.TrimRight(n.Workdir, "/") + "/data"
+	case cfg.Cluster.DataDir != "":
+		return cfg.Cluster.DataDir
+	case cfg.Cluster.Workdir != "":
+		return strings.TrimRight(cfg.Cluster.Workdir, "/") + "/data"
+	}
+	return ""
 }

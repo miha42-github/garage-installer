@@ -1,6 +1,6 @@
 # Phase 4 Plan — Monitoring v2 (Prometheus + host stats, htop/macmon-style)
 
-**Status:** M1 and M2 done (2026-12-07); findings in §10 and §11. M3–M6 not started.
+**Status:** M1–M3 done (2026-12-07); notes in §10–§12. M4–M6 not started.
 
 Phase 1 gave `garage-tui` a status dashboard built on the admin API: node
 up/down, health, partitions, buckets and keys. That answers *"is it up?"*.
@@ -380,3 +380,49 @@ unreachable over SSH.
 3. **RPC peers are Garage node IDs.** Mapping them to host names uses
    `GetClusterStatus` (it has each node's ID and hostname). Needed before
    ACTIVITY's RPC table is readable. M3/M5.
+
+## 12. M3 notes (2026-12-07)
+
+**Built.**
+- `internal/hoststats`. One SSH exec per poll reads `/proc` (stat, meminfo,
+  loadavg, uptime, net/dev, diskstats) and the Garage container's cgroup v2
+  files. It needs no sudo and writes nothing.
+  - Network counts only the default-route interfaces (from
+    `/proc/net/route`), so Docker bridges, veths and Tailscale aren't
+    counted twice.
+  - Disk I/O is for the block device holding Garage's data dir, found with
+    `df` + `readlink`.
+  - The container's full ID is looked up once with `docker inspect`, and
+    again if the container is recreated.
+  - Golden tests use real captures from linux-node and legacy-node-1.
+- `internal/tui/meters`: htop-style `Bar` (green / yellow ≥70 % / red ≥90 %,
+  "–" when unknown) and compact formats.
+- `screens.MeterStrip`, shown on Monitor's OVERVIEW and NODES tabs on
+  terminals of 30 rows or more:
+  - one row per node: CPU, MEM, DATA, ↓↑ network, uptime;
+  - unreachable nodes show the root cause and Garage's own view
+    ("legacy-node-2 ✖ SSH unreachable (i/o timeout) · Garage: ● connected (via legacy-node-1)");
+  - a summary line: health, quorum, resync, version and replication factor.
+- `monitor --json` gains `host` / `hostError` per node.
+
+**Checks.**
+- **Memory matches htop.** On legacy-node-1, htop's Mem bar showed 4.73G and
+  we report 4.75 GiB. htop's formula is total − free − buffers − (cached +
+  SReclaimable − Shmem), which is *not* procps 4's `free` "used" (total −
+  available: 9.0 GiB there).
+- **Load matches htop exactly.**
+- **CPU agrees with `top`** to within 0.2 points, on idle hosts.
+- htop isn't installed on linux-node; it was checked against `top`/`free`.
+
+**Findings for M4+.**
+1. **Node IDs:** `/metrics` uses the first 16 hex digits of the node ID; the
+   admin API uses all 64. Match by prefix (done in the strip; needed again
+   for the RPC table).
+2. **legacy-node-2's SSH error changes** between "i/o timeout" and "no route to
+   host", which suggests a network problem at the time, not sshd.
+3. **One more exec per node per poll.** Combined with finding 1 of §11,
+   the M4 cadence split is the next priority.
+4. **The Overview body now repeats** the health line from the strip. M4
+   replaces it with the tiles.
+5. Only Linux hosts are read. macOS nodes report "host stats aren't
+   supported on Darwin yet" until M6.
