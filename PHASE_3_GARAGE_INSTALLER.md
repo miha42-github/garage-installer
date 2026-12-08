@@ -119,8 +119,18 @@ sudo createhomedir -c -u garage
 sudo dscl . create /Users/garage IsHidden 1
 
 sudo install -d -m 700 -o garage -g staff /Users/garage/.ssh
-sudo install -m 600 -o garage -g staff ~/.ssh/id_ed25519.pub /Users/garage/.ssh/authorized_keys
+```
 
+Install the public key of the machine you run `garage-tui` **from**, not the node's own key. Run these on your workstation (the `~` is the workstation's; `-t` lets sudo ask for the password):
+
+```bash
+scp ~/.ssh/id_ed25519.pub <admin>@<node>:/tmp/garage-tui.pub
+ssh -t <admin>@<node> "sudo install -m 600 -o garage -g staff /tmp/garage-tui.pub /Users/garage/.ssh/authorized_keys && rm /tmp/garage-tui.pub"
+```
+
+Then, back on the node:
+
+```bash
 # Remote Login must be on: System Settings → General → Sharing → Remote Login.
 # If it's limited to specific users, add garage:
 sudo dseditgroup -o edit -a garage -t user com.apple.access_ssh
@@ -412,4 +422,61 @@ All checks were run read-only over SSH as `garage`. Nothing was written to the h
 - Docker's own `{{.Architecture}}` also reports `x86_64`, so the same mapping applies to check 4's output.
 - `docker-compose` (v1) is absent here, as it is on any current Docker install. Keep the fallback, but prefer and test the `docker compose` plugin form first.
 
+### mac-node-1 (macOS), preliminary: 2026-12-07
+
+These checks ran read-only over SSH as **`mihay42`**, the admin user who owns the existing Colima, because the `garage` user doesn't exist yet. Redo them as `garage` once it does (B0).
+
+| Item | Result |
+|---|---|
+| Platform | macOS 26.5.1, Darwin 25.5.0, `arm64` (Apple M4 Max, 16 cores, 128 GiB) |
+| Users | `mihay42` (uid 501) is the only account with uid ≥ 500, and it's in `admin`. **There is no `garage` user yet**, so §4.2 still needs doing |
+| SSH | Remote Login is limited to the `com.apple.access_ssh` group, so the `dseditgroup` line in §4.2 is required. The remote login shell is zsh |
+| B0 follow-up (2026-12-08) | `garage` user created. §4.2 originally installed `~/.ssh/id_ed25519.pub` **from the node**, which is the node's key, not the workstation's, so login failed until the workstation key was copied over. §4.2 is now fixed. `colima start` over SSH also needs `PATH=/opt/homebrew/bin:/usr/local/bin:$PATH` (colima calls `limactl`, and checks for `docker`) |
+| 2 `docker` CLI | **`/usr/local/bin/docker`**, a symlink into Docker Desktop (`/Applications/Docker.app`, installed alongside Colima). Neither `/usr/local/bin` nor `/opt/homebrew/bin` is on the PATH in a non-interactive SSH session (confirmed; this was a [verify in M0] item). `/opt/homebrew/bin` has `colima` 0.10.3, `limactl` (Lima 2.3.0), a standalone `docker-compose` 5.7.0 and `docker-buildx`. `docker.lima` is Lima's wrapper for an instance named `docker`, unrelated to Colima |
+| 3 Daemon | `mihay42`'s Colima `default` profile is running (Virtualization.framework, virtiofs, aarch64, 8 CPU / 32 GiB / 100 GiB). The socket is at `~/.colima/default/docker.sock`. **That VM already runs other people's workloads** (the zetaris and help-app stacks), which is another reason the `garage` user needs its own Colima instead of sharing this one |
+| Docker inside the VM | `colima ssh -- docker …` works with no sudo, because the VM user is in the `docker` group. It runs Docker 29.5.2 on Ubuntu 24.04.4, aarch64, with Compose 5.1.4. `colima ssh` keeps arguments intact (spaces and quotes survive) and takes about 0.24 s |
+| 10 Mounts | The Mac home directory is mounted **read-write over virtiofs at the same path** inside the VM (`/Users/mihay42`). `mounts: []` in colima.yaml means "default", which is home, writable. The VM's own `$HOME` is `/home/<user>.guest` |
+| Host stats sources (Phase 4 M6) | `sysctl`, `vm_stat`, `netstat -ibn`, `route -n get default`, `iostat -Id` and `df` each take under 10 ms. `macmon` 0.11.0 is installed (`macmon pipe -s 1` takes about 0.8 s). `top -l 2 -s 1` takes about 1 s |
+
+**Plan corrections so far:**
+- **The `docker` CLI is a hard prerequisite on macOS.** `colima start` with the docker runtime refuses to run without one on the PATH ("dependency check failed for docker: docker not found", seen 2026-12-08 as `garage`, because the PATH lacked `/usr/local/bin`). So there's no `colima ssh -- docker` fallback. Check 2 already looks in `/usr/local/bin` and `/opt/homebrew/bin`. Its fix text for macOS: Docker Desktop's CLI or `brew install docker`. `colima start` over SSH needs `PATH=/opt/homebrew/bin:/usr/local/bin:$PATH`.
+- **Docker Desktop and Colima on the same Mac:** on darwin, check 3 must try the Colima socket (`$HOME/.colima/default/docker.sock`) **before** the default one, so Garage can never land in Docker Desktop's VM by accident.
+
+### mac-node-1 as `garage`: B0 done, 2026-12-08
+
+| Item | Result |
+|---|---|
+| Service user | `garage`, uid 502, gid 20 (`staff`). Groups: staff, everyone, localaccounts, com.apple.access_ssh, a sharepoint group, _lpoperator. No `admin` ✅. Login shell zsh, so every SSH command runs under zsh |
+| Colima | `garage`'s own `default` profile: 2 CPU / 2 GiB / 20 GiB, vz, virtiofs. Started over SSH with no desktop login (no Virtualization.framework problem) ✅. The docker context `colima` is current |
+| Default socket | `/var/run/docker.sock` is a symlink to `mihay42`'s Docker Desktop socket (dead while Desktop isn't running). This confirms the darwin "Colima socket only" rule |
+| Compose | `docker compose` is **not** available to `garage` (Desktop's plugin is linked only in `mihay42`'s `~/.docker/cli-plugins`). Standalone binaries exist: `/usr/local/bin/docker-compose` (Desktop, 5.1.3) and `/opt/homebrew/bin/docker-compose` (5.7.0). Neither is on the SSH PATH |
+| File ownership through virtiofs | A container run as `--user 502:20` writing to a bind mount under `/Users/garage` creates files owned by 502:20, seen identically in the container and on the Mac ✅. `user: "<uid>:<gid>"` works under Colima |
+| Mounts | `/Users/garage` is read-write over virtiofs inside the VM. Inside the VM, `garage` is uid 502, gid 1000, in `docker` |
+| Published ports reach the LAN | Lima's SSH forwarder listened on `*:3999` and the workstation got HTTP 200 from `mac-node-1.lan:3999` ✅. **This answers the Stage C question: no `--network-address` is needed.** The macOS firewall didn't block it |
+| Port listing | `lsof` as a normal user shows only that user's sockets. `netstat -an -p tcp` shows every listener (for example another user's `*.8000`), so check 8 uses netstat on macOS |
+| Boot | `garage` has no LaunchAgents, and no LaunchDaemon mentions colima. Colima won't come back after a reboot (warning) |
+| Disk | 357 GiB free on the Mac data volume |
+
+### B1: macOS pre-install checks, 2026-12-08
+
+`internal/install/preflight.go`:
+- **Platform:** darwin/arm64 and darwin/amd64 are accepted, and the detail line shows `sw_vers -productVersion`.
+- **Docker CLI:** `findBin` checks `command -v`, then `/usr/bin`, `/usr/local/bin` and `/opt/homebrew/bin`. On macOS the fix text names Docker Desktop's CLI or `brew install docker`.
+- **Docker daemon:** on darwin, only `$HOME/.colima/default/docker.sock` is tried, and its kind is `colima`. If it isn't running, the check fails with the `colima start` command to run.
+- **Docker Compose:** `detectCompose` (shared with uninstall) prefers the plugin and otherwise records the standalone binary's absolute path as `ComposeBin`, which `composeCmd` then uses. This fixed a latent bug: the fallback used to call a bare `docker-compose`.
+- **Ports:** macOS uses `netstat -an -p tcp` (`listeningPortsDarwin`, golden-tested against a scrubbed mac-node-1 capture).
+- **Workdir:** under Colima, the parent directory must also be writable inside the VM, checked with `colima ssh -- test -w`. The check says whether the directory is read-only or not mounted at all.
+- **Boot:** passes if a LaunchDaemon mentions colima. Otherwise it warns, naming a LaunchAgent if one exists, since a LaunchAgent runs only at desktop login.
+- Remote commands avoid globs, because zsh aborts the whole command on "no matches found".
+
+**Acceptance:** `TestLivePreflight` against `garage@mac-node-1.lan` passes every check, with only the boot warning. `TestLivePreflightFailures` on mac-node-1 passes. linux-node's Linux results are unchanged.
+- The `garage` user's Colima should be small (for example `colima start --cpu 2 --memory 2 --disk 20`), because the Mac already runs a large VM.
+
 **Still open, not specific to a host:** the exact `UpdateClusterLayout`/`ApplyClusterLayout` payloads (from the OpenAPI spec). Also all of mac-node-1/Colima.
+
+### B2: install on mac-node-1, 2026-12-08
+
+`go run . install --silent --host mac-node-1 --user garage --capacity 10` installed Garage v2.6.0 (10 GiB, zone dc1). The smoke test passed and the config was saved to `clusters/mac-node-1.json`.
+- **The first run failed at the image pull.** Colima writes `"credsStore": "osxkeychain"` into the service user's `~/.docker/config.json`. The helper (`docker-credential-osxkeychain`, from Docker Desktop) is in `/usr/local/bin`, which isn't on the SSH PATH. Fix: `sshexec.DockerEnv` puts an absolute docker or docker-compose binary's directory first on PATH, so credential helpers and plugins beside it are found. With no stored credentials, the helper answers "credentials not found" and the pull goes ahead anonymously, even without a desktop login. The re-run resumed at step 2.
+- **Verified afterwards:** `monitor --json` reaches the admin API and /metrics through the SSH tunnel. S3 on `mac-node-1.lan:3900` answers from the LAN (403 without credentials, as expected). Host stats are skipped on darwin until Phase 4 M6.
+- **Still to do for B2:** uninstall on mac-node-1 (the A5 check).

@@ -124,3 +124,28 @@ func TestHighestRelease(t *testing.T) {
 		t.Errorf("got %q, want empty", got)
 	}
 }
+
+// darwin-colima/netstat.txt is `netstat -an -p tcp` (LISTEN lines) from
+// mac-node-1 as the garage user; LAN and link-local addresses replaced.
+func TestListeningPortsDarwin(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("testdata", "darwin-colima", "netstat.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports := listeningPortsDarwin(string(b))
+	// *.8000 belongs to another user: netstat shows it, lsof wouldn't.
+	for _, p := range []int{22, 53, 8000, 8021, 59157, 59636} {
+		if !ports[p] {
+			t.Errorf("port %d not detected", p)
+		}
+	}
+	for _, p := range []int{3900, 3901, 3902, 3903} {
+		if ports[p] {
+			t.Errorf("port %d wrongly detected", p)
+		}
+	}
+	extra := listeningPortsDarwin("tcp4  0  0  192.0.2.10.22   192.0.2.11.5000   ESTABLISHED\nudp4  0  0  *.3901  *.*\ntcp4  0  0  *.3903  *.*  LISTEN\n")
+	if extra[22] || extra[3901] || !extra[3903] {
+		t.Errorf("got %v, want only 3903 (no ESTABLISHED, no udp)", extra)
+	}
+}

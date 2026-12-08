@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -50,16 +51,31 @@ type Client struct {
 // DockerCommand returns a remote command line running docker with args
 // (already shell-safe), honoring DockerBin/DockerHost.
 func (c *Client) DockerCommand(args string) string {
-	bin := c.DockerBin
+	return DockerEnv(c.DockerBin, c.DockerHost) + quoteBin(c.DockerBin, "docker") + " " + args
+}
+
+// DockerEnv is the environment prefix for running bin (docker or a
+// standalone docker-compose) against host. An absolute bin's directory
+// goes first on PATH: docker finds credential helpers and CLI plugins on
+// the PATH, and on macOS they sit beside it (/usr/local/bin) where a
+// non-interactive SSH session doesn't look (Colima writes
+// "credsStore": "osxkeychain").
+func DockerEnv(bin, host string) string {
+	var env string
+	if host != "" {
+		env = "DOCKER_HOST=" + shellQuoteSingle(host) + " "
+	}
+	if strings.HasPrefix(bin, "/") {
+		env += "PATH=" + shellQuoteSingle(path.Dir(bin)) + `:"$PATH" `
+	}
+	return env
+}
+
+func quoteBin(bin, def string) string {
 	if bin == "" {
-		bin = "docker"
-	} else {
-		bin = shellQuoteSingle(bin)
+		return def
 	}
-	if c.DockerHost != "" {
-		return "DOCKER_HOST=" + shellQuoteSingle(c.DockerHost) + " " + bin + " " + args
-	}
-	return bin + " " + args
+	return shellQuoteSingle(bin)
 }
 
 // NewClient connects to alias (typically a node's config.json `host`
