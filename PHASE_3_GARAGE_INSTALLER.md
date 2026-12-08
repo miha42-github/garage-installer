@@ -479,4 +479,13 @@ These checks ran read-only over SSH as **`admin`**, the admin user who owns the 
 `go run . install --silent --host mac-node-1 --user garage --capacity 10` installed Garage v2.6.0 (10 GiB, zone dc1). The smoke test passed and the config was saved to `clusters/mac-node-1.json`.
 - **The first run failed at the image pull.** Colima writes `"credsStore": "osxkeychain"` into the service user's `~/.docker/config.json`. The helper (`docker-credential-osxkeychain`, from Docker Desktop) is in `/usr/local/bin`, which isn't on the SSH PATH. Fix: `sshexec.DockerEnv` puts an absolute docker or docker-compose binary's directory first on PATH, so credential helpers and plugins beside it are found. With no stored credentials, the helper answers "credentials not found" and the pull goes ahead anonymously, even without a desktop login. The re-run resumed at step 2.
 - **Verified afterwards:** `monitor --json` reaches the admin API and /metrics through the SSH tunnel. S3 on `mac-node-1.lan:3900` answers from the LAN (403 without credentials, as expected). Host stats are skipped on darwin until Phase 4 M6.
-- **Still to do for B2:** uninstall on mac-node-1 (the A5 check).
+- **Uninstall (A5 check), 2026-12-08**, run through the shell's Uninstall screen with the data deletion confirmed:
+  - the container is gone and the image `dxflrs/garage:v2.6.0` was removed;
+  - `/Users/garage/garage` was deleted and ports 3900–3903 are free;
+  - the cluster file was renamed to `mac-node-1.json.uninstalled-2026-12-08T054507`;
+  - `config.json` is unchanged;
+  - Colima, Docker and the `garage` user were left alone.
+
+  No reinstall was done here: Stage C's two-node install on a clean mac-node-1 proves that.
+
+**Stage B is complete.**
