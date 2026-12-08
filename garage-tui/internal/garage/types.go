@@ -218,3 +218,22 @@ type assignRole struct {
 type applyLayoutRequest struct {
 	Version int64 `json:"version"`
 }
+
+// BucketInfo is the part of GetBucketInfo's response the monitor uses:
+// how much is stored in a bucket (Phase 4 ACTIVITY → Buckets).
+type BucketInfo struct {
+	ID                         string   `json:"id"`
+	GlobalAliases              []string `json:"globalAliases"`
+	Objects                    int64    `json:"objects"`
+	Bytes                      int64    `json:"bytes"`
+	UnfinishedUploads          int64    `json:"unfinishedUploads"`
+	UnfinishedMultipartUploads int64    `json:"unfinishedMultipartUploads"`
+}
+
+// getBucketInfoRequest is GetBucketInfo's payload: the json-api CLI
+// deserialises it into GetBucketInfoRequest{id, globalAlias, search}
+// (Garage v2.6.0 src/api/admin/api.rs; the HTTP API takes the same as
+// query parameters).
+type getBucketInfoRequest struct {
+	ID string `json:"id"`
+}

@@ -247,18 +247,7 @@ func Tiles(width int, h *history.Set, now time.Time, window time.Duration, ts Ti
 	}
 	tw := inner / cols
 	summary := func(name string) history.Summary { return history.Summarize(h.Window(name, now, window)) }
-	growing := func(name string) bool {
-		pts := h.Window(name, now, time.Minute)
-		if len(pts) < 2 || now.Sub(pts[0].At) < 50*time.Second {
-			return false // not a minute of history yet
-		}
-		for _, p := range pts {
-			if !(p.V > 0) { // NaN or zero
-				return false
-			}
-		}
-		return pts[len(pts)-1].V >= pts[0].V
-	}
+	growing := func(name string) bool { return growingFor(h, name, now) }
 
 	var rows []string
 	for i := 0; i < len(tiles); i += cols {
@@ -352,3 +341,21 @@ func OverviewFooter(width int, snap poller.Snapshot, lastGoodAt, now time.Time) 
 	}
 	return fitLine(width, line)
 }
+
+// growingFor reports whether a series has been above zero and not
+// falling for the last minute.
+func growingFor(h *history.Set, name string, now time.Time) bool {
+	pts := h.Window(name, now, time.Minute)
+	if len(pts) < 2 || now.Sub(pts[0].At) < 50*time.Second {
+		return false // not a minute of history yet
+	}
+	for _, p := range pts {
+		if !(p.V > 0) { // NaN or zero
+			return false
+		}
+	}
+	return pts[len(pts)-1].V >= pts[0].V
+}
+
+// ResyncGrowing is the RESYNC tile's warning condition, for events.
+func ResyncGrowing(h *history.Set, now time.Time) bool { return growingFor(h, sResyncQ, now) }

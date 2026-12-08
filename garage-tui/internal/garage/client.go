@@ -266,3 +266,16 @@ func (c *Client) ApplyClusterLayout(ctx context.Context, version int64) error {
 	}
 	return c.callWithPayload(ctx, "ApplyClusterLayout", applyLayoutRequest{Version: version}, nil)
 }
+
+// GetBucketInfo returns object count and size for the bucket with this
+// exact ID. Read-only.
+func (c *Client) GetBucketInfo(ctx context.Context, id string) (*BucketInfo, error) {
+	if err := requireNonBlank("bucket id", id); err != nil {
+		return nil, err
+	}
+	var info BucketInfo
+	if err := c.callWithPayload(ctx, "GetBucketInfo", getBucketInfoRequest{ID: id}, &info); err != nil {
+		return nil, err
+	}
+	return &info, nil
+}

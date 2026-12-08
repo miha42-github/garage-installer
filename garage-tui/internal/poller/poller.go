@@ -63,7 +63,21 @@ type Snapshot struct {
 	// TUI is concerned; one that skipped the lists leaves Buckets/Keys.
 	StatusFetched bool
 	ListsFetched  bool
+
+	// BucketInfo is object count/size per bucket ID, fetched with the
+	// lists from sources that support it (Phase 4 ACTIVITY → Buckets).
+	BucketInfo map[string]garage.BucketInfo
 }
+
+// BucketInfoSource is the optional extra a NodeSource can offer;
+// *garage.Client does.
+type BucketInfoSource interface {
+	GetBucketInfo(ctx context.Context, id string) (*garage.BucketInfo, error)
+}
+
+// maxBucketInfo bounds the per-poll GetBucketInfo calls: each is a
+// docker exec over SSH.
+const maxBucketInfo = 50
 
 // Options picks what a poll fetches. Metrics and host stats are always
 // fetched: they're cheap. The admin API calls are each a `docker exec`
@@ -201,6 +215,17 @@ func FetchWith(ctx context.Context, nodes []Node, opts Options) Snapshot {
 		if snap.ListsFetched {
 			if buckets, err := n.Source.ListBuckets(ctx); err == nil {
 				snap.Buckets = buckets
+				if bi, ok := n.Source.(BucketInfoSource); ok {
+					snap.BucketInfo = map[string]garage.BucketInfo{}
+					for j, b := range buckets {
+						if j >= maxBucketInfo {
+							break
+						}
+						if info, err := bi.GetBucketInfo(ctx, b.ID); err == nil {
+							snap.BucketInfo[b.ID] = *info
+						}
+					}
+				}
 			}
 			if keys, err := n.Source.ListKeys(ctx); err == nil {
 				snap.Keys = keys

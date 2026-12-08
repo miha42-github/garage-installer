@@ -1,6 +1,6 @@
 # Phase 4 Plan — Monitoring v2 (Prometheus + host stats, htop/macmon-style)
 
-**Status:** M1–M4 done (2026-12-07); notes in §10–§13. M5–M6 not started.
+**Status:** M1–M5 done (2026-12-07); notes in §10–§14. M6 not started.
 
 Phase 1 gave `garage-tui` a status dashboard built on the admin API: node
 up/down, health, partitions, buckets and keys. That answers *"is it up?"*.
@@ -470,3 +470,71 @@ the shell was on OVERVIEW. Requests, latency, errors (the deliberate
    that.
 4. **legacy-node-1 has steady S3 traffic** (~0.7 req/s average, the vault
    buckets), so its tiles are live even when idle-looking.
+
+## 14. M5 notes (2026-12-07)
+
+**Built.**
+- **ACTIVITY tab** (key `3`, between NODES and BUCKETS), with four tables
+  you switch with `[` / `]`:
+  - **S3**: per endpoint, summed over nodes. Shows req/s, total, p50/p95
+    and errors.
+  - **RPC**: Garage's node-to-node RPCs. From/to are host names, mapped
+    via the admin API's full node IDs.
+  - **TABLES**: Garage's metadata tables.
+  - **BUCKETS**: objects, size, Δ since the view opened, and unfinished
+    uploads. It uses `GetBucketInfo`, refreshed with the bucket/key lists
+    every 15 s, for at most 50 buckets.
+- **Sort.** `s` moves to the next column (text ascending, numbers
+  descending); `S` reverses. Unknown values (`–`) always sort last.
+- **Filter** (`internal/tui/filter`). `/` opens a line editor (cursor
+  keys, ctrl+a/e/u/k/w, alt word moves); `f` turns the filter on or off.
+  The grammar is macmon's:
+  - `,` means OR and a space means AND; `!` negates a term.
+  - `col:word` matches text containing the word; `col:=exact` matches
+    exactly.
+  - `col:>10ms` compares numbers, with units for durations, sizes and
+    counts. A bare number means ≥.
+  - Bad keys or units are reported on the filter line, along with the
+    column names.
+- **Pause** (Space) freezes every table's row order. Values keep
+  updating; new rows wait, and the waiting count is shown next to
+  ⏸ paused. Changing the sort while paused freezes the new order.
+- **Generated events** (`internal/tui/events.go`). The log only gets a
+  line when something changes, and each line is coloured by severity
+  (✖ / ▲ / ●). Events cover:
+  - a node becoming unreachable or reachable again, and the admin API
+    going down or coming back;
+  - health status changes;
+  - metrics or host-stats scrapes failing and recovering;
+  - Garage restarting (its counters dropped);
+  - Garage losing or regaining its connection to another node;
+  - resync failures appearing or clearing;
+  - a volume with less than 10 % free;
+  - the start of S3 errors on an endpoint;
+  - the resync queue growing for a minute.
+- The table area is a fixed height (rows padded), so the panel doesn't
+  jump while you filter.
+
+**Acceptance.**
+- The filter `endpoint:Put p95:>10ms` is unit-tested and also worked
+  live against the legacy cluster (`endpoint:Get` → 1 of 7).
+- "Events fire for a stopped container" is **unit-tested only**:
+  `TestEventsContainerStoppedAndStarted` covers the scrape failure, the admin API
+  failure and the restart. A live check means stopping `garage` on
+  linux-node, which hasn't been done.
+
+**Findings.**
+1. **pyte, the emulator behind the scripted pty captures, ignores
+   `CSI n S` / `CSI n T`** (scroll up/down). Bubble Tea v2's renderer
+   uses them inside a scroll region when rows move up. The result was
+   "stale rows" in the captures that a real terminal never shows. The
+   capture harness now implements both. Re-check this before blaming
+   the renderer for leftover lines.
+2. **legacy1's S3 traffic is almost all HeadBucket** (~0.9 req/s,
+   129k since start); the vault client polls for its bucket.
+   legacy-node-1→legacy-node-2 RPC p95 is ~46 ms.
+3. **The legacy buckets:** vault-data (2379 objects, 144M), vault-backup
+   (255, 91.4M), vault-metadata (6, 185K), and one bucket with no alias
+   and nothing in it.
+4. **The first frame of every rate is 0 / `–`**: a rate needs two
+   scrapes, so with a 2 s tick the tables fill in after about 4 s.
