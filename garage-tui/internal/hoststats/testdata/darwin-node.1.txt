@@ -1,0 +1,114 @@
+==> sysctl
+hw.memsize: 137438953472
+hw.pagesize: 16384
+hw.ncpu: 16
+vm.loadavg: { 1.02 1.01 1.05 }
+kern.boottime: { sec = 1792097793, usec = 336313 } Thu Oct 15 2001:db8::1 2026
+vm.swapusage: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
+==> now
+1796736809
+==> vmstat
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                  2800437.
+Pages active:                                2321651.
+Pages inactive:                              2785132.
+Pages speculative:                            263092.
+Pages throttled:                                   0.
+Pages wired down:                             163536.
+Pages purgeable:                               58240.
+"Translation faults":                      692488887.
+Pages copy-on-write:                        42226378.
+Pages zero filled:                        3489167230.
+Pages reactivated:                            170353.
+Pages purged:                               36633075.
+File-backed pages:                           3723654.
+Anonymous pages:                             1646221.
+Pages stored in compressor:                    11435.
+Pages occupied by compressor:                   3564.
+Decompressions:                                13232.
+Compressions:                                  28265.
+Pageins:                                    82018618.
+Pageouts:                                        578.
+Swapins:                                           0.
+Swapouts:                                          0.
+==> route
+en0
+==> netstat
+Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll
+lo0        16384 <Link#1>                       1535783     0 2773772462  1535783     0 2773772462     0
+lo0        16384 127           127.0.0.1          1535783     - 2773772462  1535783     - 2773772462     -
+lo0        16384 ::1/128     ::1                1535783     - 2773772462  1535783     - 2773772462     -
+lo0        16384 2001:db8::1 2001:db8::1          1535783     - 2773772462  1535783     - 2773772462     -
+gif0*      1280  <Link#2>                             0     0          0        0     0          0     0
+stf0*      1280  <Link#3>                             0     0          0        0     0          0     0
+XHC0*      0     <Link#4>                             0     0          0        0     0          0     0
+anpi0      1500  <Link#5>    02:00:00:00:00:01        0     0          0        0     0          0     0
+XHC1*      0     <Link#6>                             0     0          0        0     0          0     0
+anpi1      1500  <Link#7>    02:00:00:00:00:01  5020495     0  406958344  4989951     0  403169905     0
+XHC2*      0     <Link#8>                             0     0          0        0     0          0     0
+XHC3*      0     <Link#9>                             0     0          0        0     0          0     0
+anpi2      1500  <Link#10>   02:00:00:00:00:01        0     0          0        0     0          0     0
+anpi3      1500  <Link#11>   02:00:00:00:00:01        0     0          0        0     0          0     0
+XHC8*      0     <Link#12>                            0     0          0        0     0          0     0
+en6*       1500  <Link#13>   02:00:00:00:00:01        0     0          0        0     0          0     0
+en7*       1500  <Link#14>   02:00:00:00:00:01        0     0          0        0     0          0     0
+en8*       1500  <Link#15>   02:00:00:00:00:01        0     0          0        0     0          0     0
+en9*       1500  <Link#16>   02:00:00:00:00:01        0     0          0        0     0          0     0
+en2        1500  <Link#17>   02:00:00:00:00:01        0     0          0        0     0          0     0
+en3        1500  <Link#18>   02:00:00:00:00:01   223041     0   69383576        0     0   69647976     0
+en3        1500  2001:db8::1 2001:db8::1   223041     -   69383576        0     -   69647976     -
+en3        1500  169.254       192.192.0.2    223041     -   69383576        0     -   69647976     -
+en4        1500  <Link#19>   02:00:00:00:00:01        0     0          0        0     0          0     0
+en5        1500  <Link#20>   02:00:00:00:00:01        0     0          0        0     0          0     0
+ap1        1500  <Link#21>   02:00:00:00:00:01        0     0          0        0     0          0     0
+en1        1500  <Link#22>   02:00:00:00:00:01 24044221     0 5507463640   497920     0   77877538     0
+en1        1500  2001:db8::1 2001:db8::1 24044221     - 5507463640   497920     -   77877538     -
+en1        1500  2001:db8::1 2001:db8::1 24044221     - 5507463640   497920     -   77877538     -
+en1        1500  192.0.2     192.192.0.2   24044221     - 5507463640   497920     -   77877538     -
+en1        1500  2001:db8::1 2001:db8::1 24044221     - 5507463640   497920     -   77877538     -
+en1        1500  2001:db8::1 2001:db8::1 24044221     - 5507463640   497920     -   77877538     -
+en1        1500  2001:db8::1 2001:db8::1 24044221     - 5507463640   497920     -   77877538     -
+en1        1500  2001:db8::1 2001:db8::1 24044221     - 5507463640   497920     -   77877538     -
+en1        1500  2001:db8::1 2001:db8::1 24044221     - 5507463640   497920     -   77877538     -
+en1        1500  2001:db8::1 2001:db8::1 24044221     - 5507463640   497920     -   77877538     -
+en1        1500  2001:db8::1 2001:db8::1 24044221     - 5507463640   497920     -   77877538     -
+awdl0      1500  <Link#23>   02:00:00:00:00:01        0     0          0        4     0        400     0
+awdl0      1500  2001:db8::1 2001:db8::1        0     -          0        4     -        400     -
+llw0       1500  <Link#24>   02:00:00:00:00:01        0     0          0        0     0          0     0
+llw0       1500  2001:db8::1 2001:db8::1        0     -          0        0     -          0     -
+en0        1500  <Link#25>   02:00:00:00:00:01 98811563     0 106070646314  6119255     0 3136163625     0
+en0        1500  2001:db8::1 2001:db8::1 98811563     - 106070646314  6119255     - 3136163625     -
+en0        1500  2001:db8::1 2001:db8::1 98811563     - 106070646314  6119255     - 3136163625     -
+en0        1500  192.0.2     192.192.0.2   98811563     - 106070646314  6119255     - 3136163625     -
+en0        1500  2001:db8::1 2001:db8::1 98811563     - 106070646314  6119255     - 3136163625     -
+en0        1500  2001:db8::1 2001:db8::1 98811563     - 106070646314  6119255     - 3136163625     -
+en0        1500  2001:db8::1 2001:db8::1 98811563     - 106070646314  6119255     - 3136163625     -
+en0        1500  2001:db8::1 2001:db8::1 98811563     - 106070646314  6119255     - 3136163625     -
+en0        1500  2001:db8::1 2001:db8::1 98811563     - 106070646314  6119255     - 3136163625     -
+en0        1500  2001:db8::1 2001:db8::1 98811563     - 106070646314  6119255     - 3136163625     -
+en0        1500  2001:db8::1 2001:db8::1 98811563     - 106070646314  6119255     - 3136163625     -
+utun0      1380  <Link#26>                            0     0          0        2     0        200     0
+utun0      1380  2001:db8::1 2001:db8::1        0     -          0        2     -        200     -
+utun1      1500  <Link#27>                            0     0          0        1     0         80     0
+utun1      1500  2001:db8::1 2001:db8::1        0     -          0        1     -         80     -
+utun2      2000  <Link#28>                            0     0          0        4     0        320     0
+utun2      2000  2001:db8::1 2001:db8::1        0     -          0        4     -        320     -
+utun3      1000  <Link#29>                            0     0          0        4     0        320     0
+utun3      1000  2001:db8::1 2001:db8::1        0     -          0        4     -        320     -
+en10       1500  <Link#30>   02:00:00:00:00:01        0     0          0        0 144063   47777156     0
+en10       1500  2001:db8::1 2001:db8::1        0     -          0        0     -   47777156     -
+en10       1500  169.254       192.192.0.2         0     -          0        0     -   47777156     -
+en11       1500  <Link#31>   02:00:00:00:00:01  2540100     0  205324125  2463255     0  205106099     0
+en11       1500  2001:db8::1 2001:db8::1  2540100     -  205324125  2463255     -  205106099     -
+==> ioreg
+      "Statistics" = {"Operations (Write)"=0,"Latency Time (Write)"=0,"Bytes (Read)"=0,"Errors (Write)"=0,"Total Time (Read)"=0,"Latency Time (Read)"=0,"Retries (Read)"=0,"Errors (Read)"=0,"Total Time (Write)"=0,"Bytes (Write)"=0,"Operations (Read)"=0,"Retries (Write)"=0}
+  |   "Statistics" = {"Operations (Write)"=0,"Latency Time (Write)"=0,"Bytes (Read)"=1316332527616,"Errors (Write)"=0,"Total Time (Read)"=21076200274318,"Latency Time (Read)"=0,"Retries (Read)"=0,"Errors (Read)"=0,"Total Time (Write)"=0,"Bytes (Write)"=0,"Operations (Read)"=2620442,"Retries (Write)"=0}
+        "BSD Name" = "disk4"
+  |   "Statistics" = {"Operations (Write)"=29068205,"Latency Time (Write)"=0,"Bytes (Read)"=140698742784,"Errors (Write)"=0,"Total Time (Read)"=901144593055,"Latency Time (Read)"=0,"Retries (Read)"=0,"Errors (Read)"=0,"Total Time (Write)"=2835829853301,"Bytes (Write)"=481178546176,"Operations (Read)"=3828879,"Retries (Write)"=0}
+        "BSD Name" = "disk0"
+  |   "Statistics" = {"Operations (Write)"=0,"Latency Time (Write)"=0,"Bytes (Read)"=2210304,"Errors (Write)"=0,"Total Time (Read)"=214684556,"Latency Time (Read)"=0,"Retries (Read)"=0,"Errors (Read)"=0,"Total Time (Write)"=0,"Bytes (Write)"=0,"Operations (Read)"=78,"Retries (Write)"=0}
+        "BSD Name" = "disk7"
+==> datadev
+/dev/disk3s5
+==> cpu
+CPU usage: 0.86% user, 0.86% sys, 98.26% idle 

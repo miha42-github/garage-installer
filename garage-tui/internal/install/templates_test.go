@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -43,7 +44,21 @@ func TestGarageToml_SingleNode(t *testing.T) {
 }
 
 func TestCompose_System(t *testing.T) {
-	golden(t, "system.docker-compose.yml", Compose(ComposeInput{GarageVersion: "v2.1.0", DockerKind: "system", UID: 1004, GID: 1004}))
+	golden(t, "system.docker-compose.yml", Compose(ComposeInput{GarageVersion: "v2.1.0", DockerKind: "system", UID: 1004, GID: 1004, Hostname: "linux-node"}))
+}
+
+func TestComposeHostname(t *testing.T) {
+	for in, want := range map[string]string{
+		"mac-node-1": "mac-node-1", "mac-node-1.lan": "mac-node-1.lan", "linux-node": "linux-node",
+		"192.0.2.10": "", "::1": "", "-bad": "", "a_b": "", "": "",
+	} {
+		if got := composeHostname(in); got != want {
+			t.Errorf("composeHostname(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := Compose(ComposeInput{GarageVersion: "v2.6.0", DockerKind: "colima", UID: 502, GID: 20, Hostname: "10.0.0.5"}); strings.Contains(got, "hostname:") {
+		t.Errorf("an IP became a hostname:\n%s", got)
+	}
 }
 
 func TestCompose_RootlessHasNoUserLine(t *testing.T) {

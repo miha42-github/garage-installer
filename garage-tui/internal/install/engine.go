@@ -128,7 +128,7 @@ func (e *Engine) writeFiles(ctx context.Context) error {
 	if err := e.writeFile(ctx, path.Join(w, "garage.toml"), toml); err != nil {
 		return err
 	}
-	compose := Compose(ComposeInput{GarageVersion: e.State.Settings.GarageVersion, DockerKind: f.DockerKind, UID: f.Identity.UID, GID: f.Identity.GID})
+	compose := Compose(ComposeInput{GarageVersion: e.State.Settings.GarageVersion, DockerKind: f.DockerKind, UID: f.Identity.UID, GID: f.Identity.GID, Hostname: e.State.Settings.Host})
 	if err := e.writeFile(ctx, path.Join(w, "docker-compose.yml"), compose); err != nil {
 		return err
 	}

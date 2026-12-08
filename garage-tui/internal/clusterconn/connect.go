@@ -41,9 +41,7 @@ func Connect(cfg *config.GarageClusterFile) (nodes []poller.Node, clients []*ssh
 			Alias:   n.Host,
 			Source:  garage.New(cl),
 			Metrics: &metrics.Scraper{Dialer: cl, AdminPort: port, Token: cfg.Cluster.MetricsToken},
-		}
-		if n.Platform != "darwin" { // macOS host stats come in Phase 4 M6
-			node.Host = &hoststats.Collector{Runner: cl, DockerCommand: cl.DockerCommand, DataDir: dataDir(cfg, n), Container: "garage"}
+			Host:    &hoststats.Collector{Runner: cl, DockerCommand: cl.DockerCommand, DataDir: dataDir(cfg, n), Container: "garage", Platform: n.Platform},
 		}
 		nodes = append(nodes, node)
 	}
