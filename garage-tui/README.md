@@ -1,78 +1,168 @@
 # garage-tui
 
-A standalone status/monitoring **and bucket/key administration** dashboard
-for the 2-node Garage cluster this repo installs. It runs **alongside** the
-Deno wizard (`deno task dev`, one level up) — separate binary, separate
-process, no shared code, same config file. See
-[`../NEW_TUI_PLAN.md`](../NEW_TUI_PLAN.md) for why it's Go instead of
-another Deno/TypeScript UI, and
-[`../PHASE_1_GARAGE_INSTALLER.md`](../PHASE_1_GARAGE_INSTALLER.md) /
-[`../PHASE_2_GARAGE_INSTALLER.md`](../PHASE_2_GARAGE_INSTALLER.md) for the
-implementation plans this was built from.
+One Go binary that **installs, monitors, manages and uninstalls** Garage
+clusters over SSH. It is a separate Go module, written in
+[Bubble Tea](https://github.com/charmbracelet/bubbletea), and has no
+runtime dependencies. For why it's Go and not another Deno UI, see
+[`../NEW_TUI_PLAN.md`](../NEW_TUI_PLAN.md).
+
+**Status (v0.2.0):** a complete **single-node** deployment on Ubuntu Linux
+or macOS with Colima. Two-node clusters are next (Phase 3, Stage C). The
+Deno wizard one level up still installs the original two-node
+Ubuntu/Debian cluster, and garage-tui can monitor and manage that cluster
+too.
 
 ## What it does
 
-**Status/monitoring (Phase 1):**
-- Cluster-wide health: quorum status, connected/known node counts, partition
-  health (`OVERVIEW` tab).
-- Per-node detail: SSH reachability, Garage's own up/down view of each node,
-  zone, version, storage used/available (`NODES` tab).
-- Auto-refreshes every 5s (configurable via `-interval`).
+Run `garage-tui` with no arguments to open the shell: a menu beside a
+content pane.
 
-**Bucket/key administration (Phase 2), on the `BUCKETS`/`KEYS` tabs:**
-- Create/delete buckets (`[c]`/`[d]`) — delete requires typing the bucket's
-  exact alias to confirm.
-- Create/delete access keys (`[c]`/`[d]`) — a new key's secret is shown
-  exactly once, on its own screen, and is never logged or persisted.
-- Grant/revoke a key's read+write access to a named bucket (`[g]`/`[r]`
-  on the `KEYS` tab).
-- `[u]` on the `BUCKETS` tab: the guided "create object-CRUD user for
-  bucket" flow — creates a key, grants it read+write (never owner) on the
-  selected bucket, shows the secret once. Matches the original
-  `../BUCKET_ADMIN.md` spec.
+| Section | What it does |
+|---|---|
+| **Clusters** | Picks the cluster that Monitor, Manage and Uninstall work on. These are the clusters garage-tui installed (`~/.garage-installer/clusters/<name>.json`), plus the wizard's cluster (`~/.garage-installer/config.json`, shown as `legacy`). |
+| **Install** | Installs Garage on one node: SSH and user checks, pre-install checks, then compose up and layout. The checks run one at a time, and if a check fails it shows the fix. |
+| **Monitor** | Live health, from Garage's admin API and Prometheus `/metrics`, plus host stats. |
+| **Manage** | Buckets and keys. |
+| **Uninstall** | Stops and removes a cluster that garage-tui installed, optionally deleting its data. |
 
-It does **not** edit cluster config or run install/uninstall — those stay
-in the Deno wizard. See `PHASE_1_GARAGE_INSTALLER.md` §8 for where that
-attaches in a later phase.
+### Install
 
-**Safety note:** Garage's own admin API provides essentially no protection
-against accidental creation (confirmed the hard way during Phase 2's
-research — see `PHASE_2_GARAGE_INSTALLER.md` §0). Every mutating action
-here goes through an explicit confirm dialog, and deletes require typing
-the resource's exact name.
+- **Targets:**
+  - Ubuntu Linux, with Docker (Engine or rootless).
+  - macOS, with [Colima](https://github.com/abiosoft/colima) as the Docker engine.
+- **Service user:** Garage runs as an unprivileged `garage` user on the node. The tool never uses sudo and never stores passwords. Login is by SSH key only.
+- **Pre-install checks:**
+  - OS;
+  - Docker and Compose (the plugin or the standalone binary);
+  - the Docker socket (Colima's on macOS);
+  - free ports 3900–3903;
+  - disk space;
+  - on macOS, that Colima can write the work directory, and whether Colima starts at boot.
+- **Versions:** Garage defaults to the **latest** `dxflrs/garage` release; `--version` pins one.
+- **Capacity:** set it with `--capacity` (in GiB).
+- **Container hostname:** the compose file sets `hostname:`, so Garage reports the node's name and not the container ID.
+- **Resume:** the install writes a checkpoint after each step. Run it again to pick up where it stopped.
+- **Your existing config:** the wizard's `config.json` is never modified. Each cluster gets its own file under `~/.garage-installer/clusters/`.
+
+### Monitor
+
+| Tab | Shows |
+|---|---|
+| **OVERVIEW** | Cluster health, quorum, partitions, and metric tiles with history (S3 requests, errors, latency, traffic, resync queue). |
+| **NODES** | One card per node: SSH reachability, Garage's own view of the node, zone, version and storage. It also has an htop-style meter strip (described below). |
+| **ACTIVITY** | S3 tables by endpoint and bucket, with sorting, filtering and pause. |
+
+- **The meter strip on NODES:**
+  - Linux: host CPU, memory, swap, disk I/O and network.
+  - macOS: the Mac and the Colima VM, each labelled, plus the container's own figures.
+- **The event log:** lists changes only:
+  - a node becomes unreachable, or reachable again;
+  - the admin API stops answering, or answers again;
+  - a scrape fails;
+  - Garage restarts;
+  - resync failures, or the resync queue keeps growing;
+  - a volume drops below 10 % free;
+  - S3 errors start on an endpoint.
+
+### Manage
+
+| Tab | Actions |
+|---|---|
+| **BUCKETS** | Create and delete buckets. `[u]` is the guided "new bucket user" flow: it creates a key and grants it read+write on the selected bucket (never owner). |
+| **KEYS** | Create and delete access keys. Grant or revoke a key's read+write on a bucket. |
+
+A new key's secret is shown **once**, on its own screen, and is never
+logged or saved. Garage's admin API has almost no guard against mistakes
+(see [`PHASE_2_GARAGE_INSTALLER.md`](../PHASE_2_GARAGE_INSTALLER.md) §0).
+Every change therefore needs a confirmation, and a delete needs you to
+type the exact name.
+
+### Uninstall
+
+- Removes the container and the image, and frees the ports.
+- The data is kept unless you type the cluster name to delete it. Deleting covers the objects, metadata, `garage.toml` and the compose file.
+- The cluster file is archived (renamed with an `.uninstalled-<time>` suffix), not deleted.
+- The `garage` user, and on macOS its Colima, are left in place.
+- It only works on clusters that garage-tui installed. The `legacy` wizard cluster can't be uninstalled here.
+
+## Preparing a node (one time, as an admin)
+
+garage-tui connects as an unprivileged `garage` user, so that user has to
+exist first. The full steps are in
+[`PHASE_3_GARAGE_INSTALLER.md`](../PHASE_3_GARAGE_INSTALLER.md) §4. In
+short:
+
+- **Ubuntu:**
+  - create `garage` (with `adduser --disabled-password`);
+  - install your **workstation's** public key in its `authorized_keys`;
+  - add it to the `docker` group.
+- **macOS:**
+  - create a standard (non-admin) `garage` user;
+  - copy your **workstation's** public key to its `authorized_keys` (`scp`, then `sudo install`);
+  - allow it in Remote Login;
+  - as `garage`, run `colima start`. Docker Desktop's CLI works as the docker client.
+
+The install's first checks confirm that key login works and that the user
+has no admin rights. If a check fails, the tool shows the command that
+fixes it.
 
 ## Running it
+
+Download a binary from the
+[latest release](https://github.com/miha42-github/garage-installer/releases/latest),
+or build from source with Go 1.26 or newer:
 
 ```bash
 go build -o garage-tui .
 ./garage-tui
 ```
 
-or during development:
+On macOS, clear the quarantine flag on a downloaded binary:
 
 ```bash
-go run .
+xattr -d com.apple.quarantine garage-tui-macos-arm64 && chmod +x garage-tui-macos-arm64
 ```
 
-It reads `~/.garage-installer/config.json` by default — the same file the
-Deno wizard's install flow writes — so if you've already got a cluster set
-up via `deno task dev`, there's nothing else to configure. Flags:
+### Commands
 
+```text
+garage-tui [-cluster NAME | -config FILE] [-interval 2s]
+    Open the shell. With no flags, the legacy config.json cluster is
+    selected if it exists.
+
+garage-tui install
+    Open the shell at Install.
+
+garage-tui install --silent --host HOST [--user garage] [--cluster NAME]
+                   [--workdir ~/garage] [--capacity 100] [--version latest]
+    Install a single node without the TUI. Run the same command again to resume.
+
+garage-tui monitor --json [-cluster NAME | -config FILE] [-i 2s] [-n 0]
+    Print one JSON object per poll (metrics, rates, health). -n 0 runs
+    until Ctrl+C.
 ```
--config string   path to config.json (default: ~/.garage-installer/config.json)
--interval        polling interval (default: 5s)
-```
 
-SSH auth resolves through `~/.ssh/config` first (matching real `ssh`
-behavior — Host aliases, HostName/User/Port/IdentityFile overrides), then
-falls back to an SSH agent or `~/.ssh/id_ed25519` / `id_rsa` / `id_ecdsa`.
-No passwords, ever — same rule as the rest of this project.
+`--host` can be a host name or an `~/.ssh/config` alias. SSH settings come
+from `~/.ssh/config` first (Host aliases, HostName, User, Port,
+IdentityFile). After that it uses the SSH agent, then
+`~/.ssh/id_ed25519`, `id_rsa` or `id_ecdsa`. It never uses passwords.
 
-**Keys:** `1`–`4` jump to a tab, `Tab`/`Shift+Tab` cycle, `q` quits. On
-`BUCKETS`/`KEYS`: `j`/`k` move the selection, `c` create, `d` delete. On
-`KEYS` only: `g` grant, `r` revoke. On `BUCKETS` only: `u` guided
-create-bucket-user. Any open dialog captures all input until `Enter`
-(confirm) or `Esc` (cancel).
+### Keys
+
+| Where | Keys |
+|---|---|
+| Menu | `↑`/`↓` or `j`/`k` to move · `Enter` to open · `q` to quit |
+| Monitor / Manage | `←`/`→` or `Tab` to switch tab · number keys to jump to a tab · `Esc` to go back to the menu |
+| OVERVIEW, NODES | `v` tile style · `w` history window · `+`/`-` poll interval (1–10 s) |
+| ACTIVITY | `[`/`]` table · `s`/`S` sort · `/` filter · `f` filter on or off · `Space` pause |
+| BUCKETS | `c` create · `d` delete · `u` new bucket user |
+| KEYS | `c` create · `d` delete · `g` grant · `r` revoke |
+| Dialogs | capture every key until `Enter` (confirm) or `Esc` (cancel) |
+
+Filter examples: `Put` matches any text column containing "put";
+`endpoint:=PutObject` is an exact match; `p95:>10ms req:>=1` compares
+numbers in the column's units; `!bucket:tmp` negates. A space means AND
+and a comma means OR.
 
 ## Building for distribution
 
@@ -80,8 +170,8 @@ create-bucket-user. Any open dialog captures all input until `Enter`
 make build-all   # dist/garage-tui-{linux-x64,macos-x64,macos-arm64,windows-x64.exe}
 ```
 
-Mirrors `deno.json`'s `compile-*` / `build-all` tasks one level up, just a
-different toolchain.
+The release builds also include `linux-arm64`, and are built with
+`CGO_ENABLED=0 go build -trimpath -ldflags='-s -w'`.
 
 ## Testing
 
@@ -89,29 +179,28 @@ different toolchain.
 make test        # go test ./... -race
 ```
 
-Three layers, per `PHASE_1_GARAGE_INSTALLER.md` §6:
+- **`internal/garage`, `internal/metrics`, `internal/hoststats`,
+  `internal/install`:** these parse real output captured from live
+  clusters and hosts (`testdata/`). Node IDs, IPs and host names are
+  scrubbed. Shapes are never guessed by hand.
+- **`internal/sshexec`:** tests run against an in-process SSH server,
+  including failure cases (non-zero exit, malformed output, timeout).
+- **`internal/tui`:** `Update`/`View` are driven with synthetic message
+  sequences, plus a full-lifecycle `teatest` run. These are what catch
+  rendering regressions.
+- **Live tests:** opt-in tests against a real host
+  (`GARAGE_TUI_LIVE_*`, for example
+  `GARAGE_TUI_LIVE_PLATFORM=darwin`). They are skipped by default.
 
-1. `internal/garage`: unit tests against real JSON captured from a live
-   v2.1.0 cluster (`testdata/*.json`), not hand-guessed shapes.
-2. `internal/sshexec`: tests against a local in-process SSH server,
-   including deliberately-broken cases (non-zero exit, malformed output,
-   timeout).
-3. `internal/tui`: `Update`/`View` driven directly with synthetic message
-   sequences (tab-switch, resize, failed-poll), plus one full-lifecycle
-   test via `teatest`. This is what actually catches rendering
-   regressions — the deno_tui screen this replaces passed its type
-   checker and unit tests on every one of its three confirmed rendering
-   bugs; none of those tools would have caught them either.
+Installs, uninstalls and bucket/key changes were also checked by hand
+against real nodes, using the compiled binary. The test log for each stage
+is in [`PHASE_3_GARAGE_INSTALLER.md`](../PHASE_3_GARAGE_INSTALLER.md) §12.
 
-All of the above run against fakes — nothing here touches a real network
-or a real cluster. Both phases' plans also called for manual **live**
-verification against the real cluster (a node-down degrade test for
-Phase 1; create/delete/grant/revoke/the guided flow for Phase 2, each run
-through the actual compiled binary and cleaned up immediately afterward)
-— not automated, since it's inherently a real infrastructure action. That
-live testing is also what caught two bugs unit tests couldn't have: a
-column-alignment overflow on long bucket/key names, and a Bubble Tea
-rendering-diff staleness that only appeared after a specific sequence of
-content-height changes across several tab switches (worked around with a
-forced screen clear on every tab switch — see the `clearScreenCmd` comment
-in `internal/tui/update.go`).
+## Plans
+
+| Doc | Covers |
+|---|---|
+| [`PHASE_1_GARAGE_INSTALLER.md`](../PHASE_1_GARAGE_INSTALLER.md) | Status dashboard |
+| [`PHASE_2_GARAGE_INSTALLER.md`](../PHASE_2_GARAGE_INSTALLER.md) | Bucket/key administration |
+| [`PHASE_3_GARAGE_INSTALLER.md`](../PHASE_3_GARAGE_INSTALLER.md) | Platform-independent install: Stage A (Ubuntu) and Stage B (macOS) done, Stage C (two nodes) next |
+| [`PHASE_4_GARAGE_INSTALLER.md`](../PHASE_4_GARAGE_INSTALLER.md) | Monitoring v2: metrics, host stats, ACTIVITY, events |

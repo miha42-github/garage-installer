@@ -1,9 +1,10 @@
 #!/usr/bin/env -S deno run --allow-all
 /**
- * Garage Cluster Installer
+ * Garage Cluster Installer (DEPRECATED: use garage-tui, in garage-tui/)
  * 
  * Interactive wizard for deploying a two-node Garage S3-compatible
- * object storage cluster using Docker.
+ * object storage cluster using Docker. Kept, fixes only, for the clusters
+ * it has installed until garage-tui can take them over.
  * 
  * Usage: 
  *   ./garage-installer          # Install Garage cluster
@@ -12,7 +13,7 @@
 
 import { Wizard } from "./src/wizard/index.ts";
 import { runTUI } from "./src/tui/main.ts";
-import { bold, blue, red, cyan } from "@std/fmt/colors";
+import { bold, blue, red, cyan, yellow } from "@std/fmt/colors";
 import { Select } from "@cliffy/prompt";
 import figlet from "npm:figlet@1.7.0";
 
@@ -34,6 +35,13 @@ function shouldRunTUI(): boolean {
   return false;
 }
 
+function printDeprecationNotice() {
+  console.log(yellow(bold("  ⚠ DEPRECATED")) + yellow(": this Deno wizard gets fixes only, no new features."));
+  console.log(yellow("    Use garage-tui for new clusters: https://github.com/miha42-github/garage-installer/releases/latest"));
+  console.log(yellow("    garage-tui can already monitor and manage the clusters this wizard installed."));
+  console.log();
+}
+
 async function runLegacyCLI() {
   // Display banner
   console.clear();
@@ -46,6 +54,7 @@ async function runLegacyCLI() {
   console.log(bold(blue("  Cluster Installer v" + VERSION)));
   console.log("  S3-Compatible Object Storage for Your Infrastructure");
   console.log();
+  printDeprecationNotice();
 
   const wizard = new Wizard();
 

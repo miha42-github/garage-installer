@@ -2,7 +2,10 @@
 
 ## What This Is
 
-Interactive CLI wizard that deploys a two-node S3-compatible object storage cluster using [Garage](https://garagehq.deuxfleurs.fr/). Targets development and lab environments. Produces a single binary (Deno-compiled TypeScript) with no runtime dependencies.
+Tools that deploy and run small S3-compatible object storage clusters using [Garage](https://garagehq.deuxfleurs.fr/), for development and lab environments.
+
+- **`garage-tui/` (Go) is the primary tool**: install, monitor, manage and uninstall, from one TUI. It supports a single node today (Ubuntu/Docker, macOS/Colima); two-node is next (Phase 3, Stage C). New work goes here.
+- **The Deno wizard (`mod.ts`, `src/`) is deprecated.** It still installs the original two-node Ubuntu/Debian cluster. Fixes only, no new features. It stays until garage-tui can take over the clusters it installed.
 
 **Not for production.** 2-node clusters have no fault tolerance.
 
@@ -24,21 +27,27 @@ GARAGE_USE_TUI=1 deno task dev
 
 ---
 
-## garage-tui (companion status + bucket/key admin dashboard)
+## garage-tui (primary tool)
 
-`garage-tui/` is a **separate Go module**, not part of the Deno app above —
-a real-time monitoring and bucket/key administration dashboard (Bubble
-Tea) that runs alongside `deno task dev`, not instead of it. It exists
-because the deno_tui screen turned out to have unfixable-in-scope
-rendering reliability bugs; see [`NEW_TUI_PLAN.md`](NEW_TUI_PLAN.md) for
-why Go, [`PHASE_1_GARAGE_INSTALLER.md`](PHASE_1_GARAGE_INSTALLER.md) for
-status/monitoring, and
-[`PHASE_2_GARAGE_INSTALLER.md`](PHASE_2_GARAGE_INSTALLER.md) for
-bucket/key create/delete/permissions and the guided bucket-user flow.
-Config edits and install/uninstall still stay in the Deno wizard. See
-`garage-tui/README.md` for how to run and test it.
+`garage-tui/` is a **separate Go module** (Bubble Tea v2), not part of the
+Deno app. See [`garage-tui/README.md`](garage-tui/README.md) for commands,
+keys and testing, and the plans:
+[`NEW_TUI_PLAN.md`](NEW_TUI_PLAN.md) (why Go),
+[`PHASE_1_GARAGE_INSTALLER.md`](PHASE_1_GARAGE_INSTALLER.md) (status),
+[`PHASE_2_GARAGE_INSTALLER.md`](PHASE_2_GARAGE_INSTALLER.md) (bucket/key admin),
+[`PHASE_3_GARAGE_INSTALLER.md`](PHASE_3_GARAGE_INSTALLER.md) (install; §12 is the live test log),
+[`PHASE_4_GARAGE_INSTALLER.md`](PHASE_4_GARAGE_INSTALLER.md) (monitoring v2).
+
+```bash
+cd garage-tui && go run .     # shell: Clusters, Install, Monitor, Manage, Uninstall
+make test                     # go test ./... -race
+```
 
 ---
+
+## Deno wizard (deprecated)
+
+Everything below describes the deprecated Deno wizard.
 
 ## Architecture
 
@@ -117,23 +126,9 @@ HealthStatus  "ok" | "degraded" | "down" | "unknown"
 
 ---
 
-## Current Work: Health Screen Debugging
+## Current Work
 
-**Branch:** `feature/V0.1/hardening`
-
-The TUI health pane (`src/tui/panes/health.ts`) is under active debugging against a live cluster. The main adapter bridging real cluster data to the pane is `src/tui/adapters/wizardAdapter.ts`.
-
-Key functions to focus on:
-- `collectHealthSnapshot()` in `wizardAdapter.ts` — gathers live metrics
-- `createPollingController()` in `wizardAdapter.ts` — auto-refresh logic
-- `createHealthPane()` in `panes/health.ts` — renders node status boxes and event log
-
-The health pane displays:
-- Per-node status boxes (SSH reachability, S3 endpoint, admin API, ping)
-- Cluster-wide metrics (bucket count, key count)
-- Scrollable event log
-
-**Keyboard controls in TUI:** `q` quit · `Tab` switch mode · `r` force refresh · `↑/↓` scroll log
+garage-tui two-node install (Phase 3, Stage C). The Deno wizard and its deno_tui screen (`src/tui/`) are deprecated: don't add features there.
 
 ---
 

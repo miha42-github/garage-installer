@@ -1,366 +1,208 @@
 # Garage Cluster Installer
 
-**One binary. Two nodes. Zero hassle.**
+Tools for deploying and running small [Garage](https://garagehq.deuxfleurs.fr/)
+S3-compatible object storage clusters for **development and lab use**.
 
-Interactive wizard that deploys a two-node dev/test Garage S3-compatible object storage cluster on Ubuntu/Debian nodes using Docker.
+> ⚠️ **Not for production.** One- and two-node clusters have no fault
+> tolerance. For production, run at least 3 nodes in different locations.
 
-## Features
+**garage-tui** is the tool to use. It is one Go binary that installs,
+monitors, manages and uninstalls clusters. It supports a **single node**
+today, on Ubuntu Linux (Docker) or macOS (Colima), and two-node clusters
+are next. Full docs: [`garage-tui/README.md`](garage-tui/README.md).
 
-- ✅ Interactive CLI wizard - no config files needed
-- ✅ Automated SSH connectivity and key management
-- ✅ Pre-flight system checks with auto-fix
-- ✅ Docker-based deployment (non-root)
-- ✅ State persistence with resume capability
-- ✅ Single compiled binary - no dependencies
-- ✅ Cross-platform (Linux, macOS, Windows)
-- ✅ Automatic rollback on failure
-- ✅ IPv6 and dual-stack support
-- ✅ Comprehensive logging and troubleshooting
+> **The Deno wizard is deprecated.** It is the original TypeScript
+> installer for two-node Ubuntu/Debian clusters. It still works, and it
+> stays in the repo until garage-tui can install two-node clusters and
+> take over the clusters the wizard made, but it gets no new features:
+> only fixes that keep existing clusters running. See
+> [Legacy: Deno wizard](#legacy-deno-wizard-deprecated).
 
-## Documentation
+| | **garage-tui** (Go) | Deno wizard (deprecated) |
+|---|---|---|
+| Cluster shapes | **Single node** today; two nodes next | Two nodes |
+| Node OS | Ubuntu Linux (Docker), macOS (Colima) | Ubuntu 20.04+ / Debian 11+ (Docker) |
+| Runs as | An unprivileged `garage` service user | Your SSH user (in the `docker` group) |
+| Garage version | Latest release by default | `v2.1.0` by default (configurable) |
+| Monitoring | Health, Prometheus metrics, host stats, S3 activity, events | Health report |
+| Buckets and keys | Create, delete, grant, revoke, guided bucket user | Interactive bucket/key admin |
+| Binaries | [v0.2.0](https://github.com/miha42-github/garage-installer/releases/tag/v0.2.0) and later | [v0.1.2](https://github.com/miha42-github/garage-installer/releases/tag/v0.1.2) (last release) |
 
-📚 **[Complete Documentation →](docs/README.md)**
+Both tools share `~/.garage-installer/`. garage-tui also monitors and
+manages a cluster the wizard installed, shown in its cluster list as
+`legacy`, and it never modifies the wizard's `config.json`.
 
-- **Configuration Guides**
-  - [AWS CLI Configuration](docs/aws-cli-configuration.md) - Setup and usage with Garage
-  - [Node.js + Express Integration](docs/nodejs-express-integration.md) - Backend integration patterns
-  
-- **Operations**
-  - [Troubleshooting Guide](docs/troubleshooting.md) - Comprehensive problem resolution
-  - [State Persistence & Resume](docs/state-persistence.md) - Checkpoint and recovery
-
-- **Project Information**
-  - [Future Roadmap](FUTURES.md) - Planned features and improvements
-  - [Contributing](CONTRIBUTING.md) - How to contribute
-  - [Changelog](CHANGELOG.md) - Version history
-
-## Why This Installer?
-
-### Why Deno?
-- **Single binary** - Compile to standalone executable, no runtime needed
-- **TypeScript native** - Built-in support, no build step
-- **No dependencies hell** - No npm/node_modules, cleaner deployment
-- **Cross-platform** - Works on Linux, macOS, Windows out of the box
-
-### Why Docker?
-- **Non-root execution** - Better security boundary
-- **Dependency isolation** - No system package conflicts
-- **Easy cleanup** - Remove everything with one command
-- **Consistent environment** - Same setup across all platforms
-- **Version pinning** - Control exactly what gets deployed
-
-### Deployment Model
-```
-[Your Machine]
-    └── garage-installer binary
-        ├── SSH to Node 1
-        │   ├── Preflight checks
-        │   ├── Docker setup
-        │   └── Deploy container
-        ├── SSH to Node 2
-        │   ├── Preflight checks
-        │   ├── Docker setup
-        │   └── Deploy container
-        └── Configure Cluster
-            ├── Connect nodes
-            ├── Apply layout
-            └── Verify health
-```
-
-## Quick Start
-**NOTE**: binaries for the installer aren't yet available. This practically means that you must pull the source code, make sure that Deno is installed, and run from source.  Instructions for installing Deno can be found below in the [Development > Prerequisites](https://github.com/miha42-github/garage-installer/blob/main/README.md#prerequisites-1).
+## Quick start: garage-tui
 
 ```bash
-git clone https://github.com/miha42-github/garage-installer.git
-cd garage-installer
-deno task dev
+# macOS on Apple silicon; see the release for Linux, Intel Mac and Windows builds
+curl -LO https://github.com/miha42-github/garage-installer/releases/latest/download/garage-tui-macos-arm64
+xattr -d com.apple.quarantine garage-tui-macos-arm64; chmod +x garage-tui-macos-arm64
+./garage-tui-macos-arm64
 ```
 
-### Download
+Before you install on a node, create an unprivileged `garage` user on it,
+with your workstation's SSH key. On macOS, that user also needs its own
+running Colima. The steps are in
+[`garage-tui/README.md`](garage-tui/README.md#preparing-a-node-one-time-as-an-admin).
+After that, choose **Install** in the menu, or run it without the TUI:
 
 ```bash
-# Linux
-wget https://github.com/miha42-github/garage-installer/releases/latest/download/garage-installer-linux-x64
-chmod +x garage-installer-linux-x64
-
-# macOS
-wget https://github.com/miha42-github/garage-installer/releases/latest/download/garage-installer-macos-x64
-chmod +x garage-installer-macos-x64
-# On first run, macOS may block execution. If so, run:
-# xattr -d com.apple.quarantine ./garage-installer-macos-x64
-
-# Windows
-# Download from: https://github.com/miha42-github/garage-installer/releases/latest/download/garage-installer-windows-x64.exe
+./garage-tui-macos-arm64 install --silent --host <node> --capacity 10
 ```
 
-**macOS Users**: If you see "cannot be opened because the developer cannot be verified", see the [macOS Security Warning](docs/troubleshooting.md#macos-security-warning) section in the troubleshooting guide.
+## What gets installed
 
-### Run
-**WARNING**: Not yet available documentation in this section is not correct.
+On each node, both tools run one `dxflrs/garage` container, named
+`garage`, from a work directory:
 
-```bash
-./garage-installer-linux-x64
-```
-
-That's it! The wizard will guide you through:
-
-1. **Node Discovery** - Enter SSH details for both nodes
-2. **Connectivity Test** - Verify SSH access
-3. **Pre-flight Checks** - System validation with auto-fix
-4. **Configuration** - Storage capacity and settings
-5. **Deployment** - Docker container setup
-6. **Cluster Setup** - Node connection and layout
-7. **Verification** - Health checks and endpoint display
-
-## Prerequisites
-
-### Local Machine (where you run the installer)
-- SSH client
-- Network access to both nodes
-- SSH credentials (key or password)
-- **AWS CLI** (required for validation) - `brew install awscli` or `pip install awscli`
-- **No other dependencies needed** - the installer is a single binary
-
-### Remote Nodes (where Garage will run)
-- Ubuntu 20.04+ or Debian 11+ (recommended)
-- SSH server running
-- Same user account on both nodes
-- **Docker installed** - See [installation guide](docs/troubleshooting.md#installing-prerequisites)
-- **Docker Compose installed** - See [installation guide](docs/troubleshooting.md#installing-prerequisites)
-- User added to `docker` group (non-root Docker access)
-- At least 16GB disk space per node
-- Ports 3900-3903 available
-- Internet access to pull Docker images
-
-> **Note:** Docker and Docker Compose require manual installation on the remote nodes before running the installer. The installer cannot install them automatically as this requires sudo privileges with interactive password entry. See the [Installing Prerequisites](docs/troubleshooting.md#installing-prerequisites) section in the troubleshooting guide for detailed instructions.
-
-**The installer will automatically:**
-- Verify Docker and Docker Compose are installed
-- Download Garage Docker image from Docker Hub
-- Configure Docker permissions (detect if sudo is needed)
-- Set up all required directories
-- Deploy and configure Garage cluster
-
-## What Gets Installed
-
-On each node, the installer will:
-1. **Download Garage Docker image** - `dxflrs/garage:v2.1.0` (default, configurable)
-2. **Create directory structure:**
 ```
 ~/garage/
 ├── docker-compose.yml
-├── garage.toml
-└── [Docker volumes for data/metadata]
+├── garage.toml      # mounted read-only
+├── data/            # objects   (garage-tui; the wizard asks where)
+└── meta/            # metadata  (garage-tui; the wizard asks where)
 ```
 
-Docker containers:
-- `garage` - Garage S3 server (non-root, host networking)
+The networking differs between the tools:
+- **The wizard** uses host networking. The container runs as your user's uid:gid.
+- **garage-tui** publishes the ports, because under Colima and rootless Docker "host" isn't the machine's network. With system Docker the container runs as `garage`'s uid:gid. Under rootless Docker, container root is already the `garage` user.
 
-Ports used:
-- 3900: S3 API endpoint
-- 3901: RPC (inter-node communication)
-- 3902: S3 website hosting
-- 3903: Admin API / Prometheus metrics
+| Port | Use |
+|---|---|
+| 3900 | S3 API |
+| 3901 | RPC (between nodes) |
+| 3902 | S3 website hosting |
+| 3903 | Admin API and Prometheus `/metrics` |
 
-## Post-Installation
+The admin API (3903) listens on every interface, so restrict it with
+firewall rules.
 
-After successful installation, you'll have access to Garage's S3 API.
-
-**💡 For complete integration examples, see the [examples/](examples/) directory (AWS CLI and Node.js).**
-
-### Quick Start with AWS CLI
+## Using the cluster
 
 ```bash
-# Configure (credentials provided by installer)
 aws configure set aws_access_key_id YOUR_ACCESS_KEY
 aws configure set aws_secret_access_key YOUR_SECRET_KEY
 aws configure set default.region garage
 aws configure set default.s3.addressing_style path
 
-# Create bucket and upload
 aws s3 mb s3://my-bucket --endpoint-url http://NODE_IP:3900
-echo "Hello Garage" > test.txt
 aws s3 cp test.txt s3://my-bucket/ --endpoint-url http://NODE_IP:3900
 ```
 
-📚 **See [AWS CLI Configuration Guide](docs/aws-cli-configuration.md) for complete setup instructions.**
+To get access keys, create a key in garage-tui's **Manage** section (or use
+the wizard's bucket admin). The secret is shown once.
 
-### Management Commands
+More docs and examples:
+- [AWS CLI configuration](docs/aws-cli-configuration.md)
+- [Node.js + Express integration](docs/nodejs-express-integration.md)
+- [`examples/`](examples/)
+
+Day-2 commands on a node:
 
 ```bash
-# Check cluster status
-ssh user@node1 "docker exec garage /garage status"
-
-# View logs
-ssh user@node1 "docker logs garage"
-
-# Restart cluster
-ssh user@node1 "cd ~/garage && docker compose restart"
+ssh <user>@<node> "docker exec garage /garage status"
+ssh <user>@<node> "docker logs garage"
+ssh <user>@<node> "cd ~/garage && docker compose restart"
 ```
 
-📚 **For day-2 operations, see the [Troubleshooting Guide](docs/troubleshooting.md).**
+## Security
 
-## Troubleshooting
-
-**Common issues and quick fixes:**
-
-### SSH Connection Fails
-```bash
-# Check SSH access
-ssh user@hostname
-
-# Verify key permissions
-chmod 600 ~/.ssh/id_rsa
-```
-
-### Docker Permission Denied
-```bash
-# Add user to docker group (requires re-login)
-sudo usermod -aG docker $USER
-```
-
-### Ports Already in Use
-```bash
-# Find what's using the port
-sudo ss -tlnp | grep 3900
-```
-
-### Nodes Can't Reach Each Other
-```bash
-# Test connectivity
-ping node2-hostname
-
-# Check firewall (allow port 3901 for RPC)
-sudo ufw allow 3901/tcp
-```
-
-📚 **For comprehensive troubleshooting, see the [Troubleshooting Guide](docs/troubleshooting.md).**
+- **Garage:** the containers run non-root. The config is mounted read-only.
+- **RPC secret:** generated with a cryptographic random source.
+- **SSH:**
+  - keys are preferred;
+  - passwords are never written to disk;
+  - garage-tui uses keys only, and never sudo.
+- **Access-key secrets:** shown once, and never logged or saved.
+- **Between nodes:** traffic is encrypted by Garage's RPC.
 
 ## Development
 
-### Prerequisites
-
-**Deno 1.40+** is required to build from source.
-
-Install Deno:
 ```bash
-# macOS / Linux
-curl -fsSL https://deno.land/install.sh | sh
+# Deno wizard (deprecated)
+deno task dev           # run from source
+deno task test          # unit tests (services layer)
+deno task build-all     # dist/ binaries for Linux, macOS, Windows
 
-# Windows (PowerShell)
-irm https://deno.land/install.ps1 | iex
-
-# Or via package managers:
-# macOS: brew install deno
-# Linux: snap install deno
-# Windows: choco install deno
+# garage-tui (needs Go 1.26+)
+cd garage-tui
+go run .                # run from source
+make test               # go test ./... -race
+make build-all          # dist/ binaries
 ```
 
-See https://deno.land/manual/getting_started/installation for more options.
+The tests don't mock SSH or Docker. garage-tui's parsers are tested
+against real captured output, and installs are checked by hand on real
+nodes.
 
-### Run from source
+## Legacy: Deno wizard (deprecated)
+
+> Deprecated: use garage-tui for new clusters. The wizard is kept for the
+> two-node clusters it has already installed, until garage-tui can take
+> those over. It prints a deprecation notice when it starts. Its guides are
+> in [`docs/`](docs/README.md).
+
+From source (needs [Deno](https://deno.land/), 1.40+):
+
 ```bash
 git clone https://github.com/miha42-github/garage-installer.git
 cd garage-installer
 deno task dev
 ```
 
-### Build
+Or use a v0.1.2 binary, for example on Linux:
+
 ```bash
-# Linux binary
-deno task compile-linux
-
-# macOS binary
-deno task compile-macos
-
-# Windows binary
-deno task compile-windows
-
-# All platforms
-deno task build-all
+wget https://github.com/miha42-github/garage-installer/releases/download/v0.1.2/garage-installer-linux-x64
+chmod +x garage-installer-linux-x64 && ./garage-installer-linux-x64
 ```
 
-Binaries will be in `dist/` directory.
+The wizard walks you through these steps:
+1. node discovery;
+2. an SSH connectivity test;
+3. pre-flight checks;
+4. configuration (storage, ports, version);
+5. deployment with Docker Compose;
+6. cluster layout;
+7. verification.
 
-## Security Considerations
+It saves its progress after each step, so you can resume a partial
+install. Its menu also has validation, a health report and bucket/key
+admin.
 
-The installer follows security best practices:
+### Wizard prerequisites
 
-- **Non-root containers** - Garage runs as unprivileged user inside Docker
-- **Read-only configs** - Configuration files mounted read-only
-- **Secure secrets** - RPC secret generated using cryptographic randomness
-- **SSH key preference** - Prefers SSH keys over passwords
-- **No credential storage** - Passwords never written to disk
-- **Minimal permissions** - Only requests what's needed
+- **Your machine:**
+  - an SSH client, and network access to both nodes;
+  - SSH key or password credentials;
+  - the AWS CLI, for validation.
+- **Each node:**
+  - Ubuntu 20.04+ or Debian 11+, with an SSH server;
+  - the same user on both nodes, in the `docker` group;
+  - Docker and Docker Compose. Install these yourself: the wizard won't use sudo. See [Installing Prerequisites](docs/troubleshooting.md#installing-prerequisites);
+  - at least 16 GB of disk space;
+  - ports 3900–3903 free;
+  - internet access to pull the image.
 
-**Network Security:**
-- Installer warns if nodes are on public IPs
-- All inter-node communication encrypted via Garage's built-in RPC
-- Admin API (port 3903) bound to all interfaces - use firewall rules to restrict
+## Documentation
 
-## Limitations & Use Cases
+| | |
+|---|---|
+| [`docs/`](docs/README.md) | Deprecated wizard's guides: [troubleshooting](docs/troubleshooting.md), [state and resume](docs/state-persistence.md), [architecture](docs/architecture.md), [FAQ](docs/FAQ.md) |
+| [`garage-tui/README.md`](garage-tui/README.md) | garage-tui: commands, keys, node preparation, testing |
+| `PHASE_1…4_GARAGE_INSTALLER.md` | garage-tui implementation plans and test logs |
+| [`FUTURES.md`](FUTURES.md) | Roadmap |
+| [`CHANGELOG.md`](CHANGELOG.md), [`CONTRIBUTING.md`](CONTRIBUTING.md) | History and contributing |
 
-### Two-Node Clusters
-- ⚠️ **Not production-ready** - Requires 3+ nodes for fault tolerance
-- ✅ **Perfect for dev/test** - Fast setup, easy teardown
-- ✅ **Learning Garage** - Understand S3 operations
-- ⚠️ **Read-only on failure** - If one node dies, cluster is read-only
+## Roadmap
 
-### When to Use This
-- Development and testing
-- Learning S3-compatible storage
-- Proof of concept deployments
-- Local testing environments
+- **Next:** two-node clusters in garage-tui (Phase 3, Stage C).
+- **Then:** garage-tui takes over the wizard's clusters (including uninstall), after which the Deno wizard can be retired.
+- **Later:** three nodes, TLS, and more. See [FUTURES.md](FUTURES.md).
 
-### When NOT to Use This
-- Production workloads (use 3+ nodes)
-- Business-critical data storage
-- High availability requirements
+## Credits and support
 
-## What's Next?
-
-After installing your cluster:
-
-1. **Try it out** - Upload and download files with AWS CLI
-2. **Integrate** - Connect your applications using the [Node.js + Express guide](docs/nodejs-express-integration.md)
-3. **Monitor** - Access metrics endpoint on port 3903
-4. **Plan ahead** - See [FUTURES.md](FUTURES.md) for roadmap and upcoming features
-
-📚 **See [FUTURES.md](FUTURES.md)** for the complete development roadmap and planned features.
-
-## Support & Community
-
-- **Documentation**: https://garagehq.deuxfleurs.fr/documentation/
-- **Garage Project**: https://garagehq.deuxfleurs.fr/
-- **Matrix Chat**: #garage:deuxfleurs.fr
-- **Issues**: https://github.com/miha42-github/garage-installer/issues
-
-## Credits
-
-- **Garage S3** - Deuxfleurs (https://garagehq.deuxfleurs.fr)
-- **Funding** - EU Next Generation Internet Program
-- **Installer** - Community-driven
-
----
-
-**Remember**: This installer creates a two-node cluster for development and testing. For production, deploy at least 3 nodes in different physical locations for proper fault tolerance.
-
-Garage itself is licensed under AGPLv3.
-
-## Credits
-
-- **Garage** - Deuxfleurs (https://garagehq.deuxfleurs.fr)
-- **Funding** - EU Next Generation Internet Program
-- **Installer** - Community-driven
-
-## Support
-
-- Documentation: https://garagehq.deuxfleurs.fr/documentation/
-- Matrix: #garage:deuxfleurs.fr
-- Issues: https://github.com/YOUR_USERNAME/garage-installer/issues
-
----
-
-**Remember**: This installer creates a two-node cluster. It's not production-ready. For production, deploy at least 3 nodes in different physical locations.
-
-But for learning, testing, or development? This is a quick way to get started with Garage.
+- **Garage:** by [Deuxfleurs](https://garagehq.deuxfleurs.fr), licensed under AGPLv3, with funding from the EU Next Generation Internet programme.
+- **Garage docs:** https://garagehq.deuxfleurs.fr/documentation/ · Matrix: `#garage:deuxfleurs.fr`
+- **Issues with these tools:** https://github.com/miha42-github/garage-installer/issues
