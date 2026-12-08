@@ -171,6 +171,28 @@ func listeningPorts(out string) map[int]bool {
 	return ports
 }
 
+// listeningPortsDarwin parses macOS `netstat -an -p tcp`: the local
+// address is "addr.port" ("*.3900", "127.0.0.1.3903", "::1.3901").
+func listeningPortsDarwin(out string) map[int]bool {
+	ports := map[int]bool{}
+	sc := bufio.NewScanner(strings.NewReader(out))
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) < 6 || f[5] != "LISTEN" || !strings.HasPrefix(f[0], "tcp") {
+			continue
+		}
+		local := f[3]
+		i := strings.LastIndex(local, ".")
+		if i < 0 {
+			continue
+		}
+		if p, err := strconv.Atoi(local[i+1:]); err == nil {
+			ports[p] = true
+		}
+	}
+	return ports
+}
+
 // dfAvailableKiB parses `df -Pk <path>` (POSIX format) and returns the
 // "Available" column of the data line, in KiB.
 func dfAvailableKiB(out string) (int64, error) {

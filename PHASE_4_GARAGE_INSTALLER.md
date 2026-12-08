@@ -1,6 +1,6 @@
 # Phase 4 Plan — Monitoring v2 (Prometheus + host stats, htop/macmon-style)
 
-**Status:** M1–M5 done (2026-12-07); notes in §10–§14. M6 not started.
+**Status:** M1–M5 done (2026-12-07); notes in §10–§14. M6 waits for Phase 3 Stage B (the mac-node-1 install); data sources already checked, see PHASE_3 §12.
 
 Phase 1 gave `garage-tui` a status dashboard built on the admin API: node
 up/down, health, partitions, buckets and keys. That answers *"is it up?"*.

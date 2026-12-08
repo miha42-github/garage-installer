@@ -287,9 +287,11 @@ func TestDockerCommand(t *testing.T) {
 		bin, host, want string
 	}{
 		{"", "", "docker exec garage /garage json-api GetClusterStatus"},
-		{"/usr/bin/docker", "", "'/usr/bin/docker' exec garage /garage json-api GetClusterStatus"},
-		{"/opt/homebrew/bin/docker", "unix:///Users/garage/.colima/default/docker.sock",
-			"DOCKER_HOST='unix:///Users/garage/.colima/default/docker.sock' '/opt/homebrew/bin/docker' exec garage /garage json-api GetClusterStatus"},
+		{"/usr/bin/docker", "", `PATH='/usr/bin':"$PATH" '/usr/bin/docker' exec garage /garage json-api GetClusterStatus`},
+		// macOS/Colima: the bin's dir goes on PATH so docker finds
+		// docker-credential-osxkeychain beside it.
+		{"/usr/local/bin/docker", "unix:///Users/garage/.colima/default/docker.sock",
+			`DOCKER_HOST='unix:///Users/garage/.colima/default/docker.sock' PATH='/usr/local/bin':"$PATH" '/usr/local/bin/docker' exec garage /garage json-api GetClusterStatus`},
 	}
 	for _, c := range cases {
 		cl := &Client{DockerBin: c.bin, DockerHost: c.host}

@@ -45,7 +45,8 @@ type Facts struct {
 	DockerBin  string
 	DockerHost string
 	DockerKind string
-	Compose    string // "compose" (plugin) or "" when only docker-compose v1 exists
+	Compose    string // "compose" (plugin) or "" when only a standalone docker-compose exists
+	ComposeBin string // absolute path of the standalone docker-compose, when Compose == ""
 	Docker     DockerInfo
 }
 
@@ -99,11 +100,42 @@ func (f *Facts) composeCmd(args string) string {
 	if f.Compose == "compose" {
 		return "cd " + sshexec.ShellQuote(f.Workdir) + " && " + f.dockerCmd("compose "+args)
 	}
-	prefix := ""
-	if f.DockerHost != "" {
-		prefix = "DOCKER_HOST=" + sshexec.ShellQuote(f.DockerHost) + " "
+	bin := "docker-compose"
+	if f.ComposeBin != "" {
+		bin = sshexec.ShellQuote(f.ComposeBin)
 	}
-	return "cd " + sshexec.ShellQuote(f.Workdir) + " && " + prefix + "docker-compose " + args
+	return "cd " + sshexec.ShellQuote(f.Workdir) + " && " + sshexec.DockerEnv(f.ComposeBin, f.DockerHost) + bin + " " + args
+}
+
+// findBin locates a CLI in a non-interactive SSH session, whose PATH on
+// macOS lacks Homebrew's and Docker Desktop's directories.
+func findBin(ctx context.Context, r Runner, name string) string {
+	out, _ := run(ctx, r, checkTimeout, fmt.Sprintf(`command -v %[1]s || for p in /usr/bin/%[1]s /usr/local/bin/%[1]s /opt/homebrew/bin/%[1]s; do [ -x "$p" ] && echo "$p" && break; done`, name))
+	if l := nonEmptyLines(out); len(l) > 0 && strings.HasPrefix(l[0], "/") {
+		return l[0]
+	}
+	return ""
+}
+
+// detectCompose prefers the `docker compose` plugin and falls back to a
+// standalone docker-compose found by absolute path (on a Colima Mac the
+// plugin may be linked only for another user).
+func (f *Facts) detectCompose(ctx context.Context, r Runner) (string, bool) {
+	if out, err := run(ctx, r, checkTimeout, f.dockerCmd("compose version --short")); err == nil {
+		f.Compose, f.ComposeBin = "compose", ""
+		return "docker compose " + strings.TrimSpace(out), true
+	}
+	f.Compose = ""
+	bin := findBin(ctx, r, "docker-compose")
+	if bin == "" {
+		return "", false
+	}
+	out, err := run(ctx, r, checkTimeout, sshexec.ShellQuote(bin)+" version --short")
+	if err != nil {
+		return "", false
+	}
+	f.ComposeBin = bin
+	return bin + " " + strings.TrimSpace(out), true
 }
 
 // Preflight runs the §4.3 user checks and §6.1 pre-install checks, in
@@ -129,16 +161,17 @@ func Preflight(ctx context.Context, r Runner, s Settings, opts Options) (*Facts,
 	case err != nil:
 		add(Check{Name: "Platform", Status: Fail, Detail: err.Error()})
 		return f, checks
-	case p.OS == "darwin":
-		add(Check{Name: "Platform", Status: Fail, Detail: "macOS/" + p.Arch, Fix: "macOS installs arrive in Stage B (PHASE_3_GARAGE_INSTALLER.md §10)."})
-		return f, checks
-	case p.OS != "linux" || (p.Arch != "amd64" && p.Arch != "arm64"):
+	case (p.OS != "linux" && p.OS != "darwin") || (p.Arch != "amd64" && p.Arch != "arm64"):
 		add(Check{Name: "Platform", Status: Fail, Detail: p.OS + "/" + p.Arch, Fix: "Supported: Linux or macOS on x86_64/arm64."})
 		return f, checks
 	}
 	f.Platform = p
-	detail := "linux/" + p.Arch
-	if osr, err := run(ctx, r, checkTimeout, `. /etc/os-release 2>/dev/null && printf '%s' "$PRETTY_NAME"`); err == nil && strings.TrimSpace(osr) != "" {
+	detail := p.OS + "/" + p.Arch
+	if p.OS == "darwin" {
+		if v, err := run(ctx, r, checkTimeout, "sw_vers -productVersion"); err == nil && strings.TrimSpace(v) != "" {
+			detail += ", macOS " + strings.TrimSpace(v)
+		}
+	} else if osr, err := run(ctx, r, checkTimeout, `. /etc/os-release 2>/dev/null && printf '%s' "$PRETTY_NAME"`); err == nil && strings.TrimSpace(osr) != "" {
 		detail += ", " + strings.TrimSpace(osr)
 	}
 	add(Check{Name: "Platform", Status: Pass, Detail: detail})
@@ -176,22 +209,36 @@ func Preflight(ctx context.Context, r Runner, s Settings, opts Options) (*Facts,
 	f.Workdir = path.Clean(f.Workdir)
 
 	// 2. docker CLI
-	out, err = run(ctx, r, checkTimeout, `command -v docker || for p in /usr/bin/docker /usr/local/bin/docker /opt/homebrew/bin/docker; do [ -x "$p" ] && echo "$p" && break; done`)
-	bin := strings.TrimSpace(out)
-	if bin == "" {
-		add(Check{Name: "Docker CLI", Status: Fail, Detail: "docker not found in a non-interactive SSH session",
-			Fix: "Install Docker, or make sure the docker CLI is on the PATH for SSH sessions."})
+	darwin := p.OS == "darwin"
+	f.DockerBin = findBin(ctx, r, "docker")
+	if f.DockerBin == "" {
+		fix := "Install Docker, or make sure the docker CLI is on the PATH for SSH sessions."
+		if darwin {
+			fix = "Colima needs a docker CLI: Docker Desktop's (/usr/local/bin/docker) or `brew install docker`."
+		}
+		add(Check{Name: "Docker CLI", Status: Fail, Detail: "docker not found in a non-interactive SSH session", Fix: fix})
 		skipRest("Docker daemon", "Docker Compose", "Garage image", "Existing container", "Ports", "Disk space", "Workdir", "Restart after reboot")
 		return f, checks
 	}
-	f.DockerBin = nonEmptyLines(bin)[0]
 	add(Check{Name: "Docker CLI", Status: Pass, Detail: f.DockerBin})
 
-	// 3 + 4. daemon reachable, and which kind
+	// 3 + 4. daemon reachable, and which kind. On macOS only this user's
+	// Colima counts: the default socket may be Docker Desktop's (another
+	// user's VM), so it's never tried.
+	colimaSock := "unix://" + path.Join(f.Home, ".colima", "default", "docker.sock")
+	if darwin {
+		f.DockerHost = colimaSock
+	}
 	info, infoErr := f.dockerInfo(ctx, r)
+	if darwin && infoErr != nil {
+		add(Check{Name: "Docker daemon", Status: Fail, Detail: "no Colima for this user: " + TruncateOneLine(remoteErr(infoErr), 140),
+			Fix: fmt.Sprintf("Start Colima as %s: ssh %s@<node> 'PATH=/opt/homebrew/bin:/usr/local/bin:$PATH colima start --cpu 2 --memory 2 --disk 20'", s.SSHUser, s.SSHUser)})
+		skipRest("Docker Compose", "Garage image", "Existing container", "Ports", "Disk space", "Workdir", "Restart after reboot")
+		return f, checks
+	}
 	if infoErr != nil {
 		// Colima's per-user socket, in case DOCKER_HOST/context isn't set for SSH sessions.
-		f.DockerHost = "unix://" + path.Join(f.Home, ".colima", "default", "docker.sock")
+		f.DockerHost = colimaSock
 		if i2, err2 := f.dockerInfo(ctx, r); err2 == nil {
 			info, infoErr = i2, nil
 		} else {
@@ -209,11 +256,8 @@ func Preflight(ctx context.Context, r Runner, s Settings, opts Options) (*Facts,
 	add(Check{Name: "Docker daemon", Status: Pass, Detail: fmt.Sprintf("Docker %s (%s), %s/%s", info.ServerVersion, f.DockerKind, info.OSType, NormalizeArch(info.Architecture))})
 
 	// 5. compose
-	if out, err := run(ctx, r, checkTimeout, f.dockerCmd("compose version --short")); err == nil {
-		f.Compose = "compose"
-		add(Check{Name: "Docker Compose", Status: Pass, Detail: "docker compose " + strings.TrimSpace(out)})
-	} else if out, err := run(ctx, r, checkTimeout, "docker-compose --version"); err == nil {
-		add(Check{Name: "Docker Compose", Status: Pass, Detail: strings.TrimSpace(out)})
+	if detail, ok := f.detectCompose(ctx, r); ok {
+		add(Check{Name: "Docker Compose", Status: Pass, Detail: detail})
 	} else {
 		add(Check{Name: "Docker Compose", Status: Fail, Detail: "neither `docker compose` nor `docker-compose` works",
 			Fix: "Install the Docker Compose plugin (docker-compose-plugin)."})
@@ -249,10 +293,16 @@ func Preflight(ctx context.Context, r Runner, s Settings, opts Options) (*Facts,
 	}
 
 	// 8. ports (on the host)
-	if out, err := run(ctx, r, checkTimeout, "ss -ltnH"); err != nil {
+	// macOS: netstat shows every user's listeners; lsof without root
+	// would show only our own.
+	portsCmd, parsePorts := "ss -ltnH", listeningPorts
+	if darwin {
+		portsCmd, parsePorts = "netstat -an -p tcp", listeningPortsDarwin
+	}
+	if out, err := run(ctx, r, checkTimeout, portsCmd); err != nil {
 		add(Check{Name: "Ports", Status: Warn, Detail: "couldn't list listening ports: " + TruncateOneLine(err.Error(), 100)})
 	} else {
-		ports := listeningPorts(out)
+		ports := parsePorts(out)
 		var busy []string
 		for _, p := range []int{Ports.S3, Ports.RPC, Ports.Web, Ports.Admin} {
 			if ports[p] {
@@ -316,6 +366,11 @@ func (f *Facts) checkWorkdir(ctx context.Context, r Runner, opts Options) Check 
 	exists := strings.Contains(out, "EXISTS")
 	writable := strings.Contains(out, "PARENT_WRITABLE")
 	contents := strings.TrimSpace(strings.Replace(strings.Replace(out, "EXISTS", "", 1), "PARENT_WRITABLE", "", 1))
+	if writable && f.DockerKind == "colima" {
+		if c, ok := f.checkColimaMount(ctx, r, path.Dir(w)); !ok {
+			return c
+		}
+	}
 	switch {
 	case !writable:
 		return Check{Name: "Workdir", Status: Fail, Detail: path.Dir(w) + " is not writable by the service user"}
@@ -329,6 +384,26 @@ func (f *Facts) checkWorkdir(ctx context.Context, r Runner, opts Options) Check 
 		return Check{Name: "Workdir", Status: Fail, Detail: w + " already exists and isn't empty",
 			Fix: "Choose another workdir, or remove the old one if it's a leftover."}
 	}
+}
+
+// colimaPath runs colima over SSH: it needs limactl (and checks for
+// docker) on a PATH that non-interactive sessions don't have.
+const colimaPath = "PATH=/opt/homebrew/bin:/usr/local/bin:$PATH "
+
+// checkColimaMount confirms dir is mounted writable inside the Colima VM
+// at the same path, so the compose bind mounts work. Colima mounts $HOME
+// writable by default; a custom `mounts:` list may not.
+func (f *Facts) checkColimaMount(ctx context.Context, r Runner, dir string) (Check, bool) {
+	inner := sshexec.ShellQuote("test -w " + sshexec.ShellQuote(dir) + " && echo VM_WRITABLE")
+	if out, _ := run(ctx, r, checkTimeout, colimaPath+"colima ssh -- sh -c "+inner); strings.Contains(out, "VM_WRITABLE") {
+		return Check{}, true
+	}
+	if _, err := run(ctx, r, checkTimeout, colimaPath+"colima ssh -- test -d "+sshexec.ShellQuote(dir)); err == nil {
+		return Check{Name: "Workdir", Status: Fail, Detail: dir + " is read-only inside the Colima VM",
+			Fix: "Mount your home directory writable in Colima (the default `mounts: []` does), then restart Colima."}, false
+	}
+	return Check{Name: "Workdir", Status: Fail, Detail: dir + " isn't visible inside the Colima VM (or `colima ssh` failed)",
+		Fix: "Colima must mount the home directory (the default). Check `mounts:` in ~/.colima/default/colima.yaml."}, false
 }
 
 func (f *Facts) checkBoot(ctx context.Context, r Runner, s Settings) Check {
@@ -347,7 +422,20 @@ func (f *Facts) checkBoot(ctx context.Context, r Runner, s Settings) Check {
 		}
 		return Check{Name: name, Status: Warn, Detail: "rootless Docker won't start at boot without lingering", Fix: "sudo loginctl enable-linger " + s.SSHUser}
 	default:
-		return Check{Name: name, Status: Warn, Detail: "Colima must be started at boot for Garage to come back"}
+		// A LaunchDaemon starts at boot; a LaunchAgent only when this user
+		// logs in to the desktop, which a service user never does.
+		out, _ := run(ctx, r, checkTimeout, `grep -rlis colima /Library/LaunchDaemons "$HOME/Library/LaunchAgents" 2>/dev/null`)
+		for _, l := range nonEmptyLines(out) {
+			if strings.HasPrefix(l, "/Library/LaunchDaemons/") {
+				return Check{Name: name, Status: Pass, Detail: "Colima starts at boot (" + path.Base(l) + ")"}
+			}
+		}
+		detail := "nothing starts Colima at boot, so Garage stays down after a reboot until `colima start` runs as " + s.SSHUser
+		if len(nonEmptyLines(out)) > 0 {
+			detail = "Colima has a LaunchAgent, which only runs when " + s.SSHUser + " logs in to the desktop"
+		}
+		return Check{Name: name, Status: Warn, Detail: detail,
+			Fix: "Optional: a LaunchDaemon with UserName " + s.SSHUser + " that runs `colima start` at boot (needs an admin)."}
 	}
 }
 

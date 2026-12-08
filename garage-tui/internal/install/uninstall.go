@@ -38,10 +38,10 @@ func (u *Uninstaller) node() (config.Node, error) {
 }
 
 func (u *Uninstaller) facts(n config.Node) *Facts {
-	f := &Facts{DockerBin: n.DockerBin, DockerHost: n.DockerHost, Workdir: n.Workdir, Compose: "compose"}
-	// docker-compose v1 fallback, same detection as Preflight.
-	if _, err := run(context.Background(), u.Conn, checkTimeout, f.dockerCmd("compose version --short")); err != nil {
-		f.Compose = ""
+	f := &Facts{DockerBin: n.DockerBin, DockerHost: n.DockerHost, Workdir: n.Workdir}
+	// Same plugin-or-standalone detection as Preflight.
+	if _, ok := f.detectCompose(context.Background(), u.Conn); !ok {
+		f.Compose = "compose" // let `compose down` report the real error
 	}
 	return f
 }
