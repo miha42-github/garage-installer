@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Deprecated
+- The Deno wizard (`mod.ts`, `src/`) is deprecated in favour of garage-tui. It still works and gets fixes only, no new features. It now prints a deprecation notice at startup. It stays until garage-tui can install two-node clusters and take over the clusters the wizard made.
+
+### Changed
+- README and `garage-tui/README.md` rewritten to match the current state. garage-tui is now the primary tool.
+
 ### Changed
 - Internal wizard module structure refactored into focused submodules under `src/wizard/`.
 - Added `src/wizard/index.ts` as the canonical wizard entrypoint while keeping `src/wizard.ts` for backwards compatibility.
@@ -22,6 +28,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cloud provider integration (AWS, GCP, Azure)
 
 See [FUTURES.md](FUTURES.md) for complete roadmap.
+
+---
+
+## [0.2.0] - 2026-12-08
+
+### Added
+- **garage-tui** (Go): install, monitor, manage and uninstall from one TUI.
+  - Single-node install on Ubuntu Linux (Docker) and macOS (Colima), as an unprivileged `garage` user. Defaults to the latest Garage release, with resumable checkpoints and a headless `install --silent` mode.
+  - Monitoring: OVERVIEW, NODES and ACTIVITY tabs. Uses Prometheus `/metrics` and host stats (Linux, plus the Mac and its Colima VM), and keeps an event log. `monitor --json` prints a snapshot per poll.
+  - Bucket and key administration, with a guided bucket-user flow.
+  - Uninstall from the TUI, keeping or deleting the data.
 
 ---
 
@@ -273,6 +290,10 @@ See [FUTURES.md](FUTURES.md) for complete roadmap.
 ---
 
 ## Version History
+
+### [0.2.0] - 2026-12-08
+- garage-tui: single-node install, monitoring, bucket/key admin, uninstall
+- Deno wizard deprecated
 
 ### [0.1.0] - 2025-11-16
 - Initial release
