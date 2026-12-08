@@ -27,6 +27,7 @@ export type ValidatePaneController = {
   setVisible: (visible: boolean) => void;
   runSteps: (steps: StepDef[]) => Promise<void>;
   reset: () => void;
+  clearDisplay: () => void;
   isRunning: () => boolean;
   destroy: () => void;
 };
@@ -136,23 +137,26 @@ export function createValidatePane(
   const runStatus = new Signal<RunStatus>("idle");
   const spinnerFrame = new Signal(0);
   const summaryLine = new Signal(" ");
+  const blanked = new Signal(false);
   let spinnerInterval: ReturnType<typeof setInterval> | undefined;
   let _running = false;
 
   add(new Label({
+    overwriteRectangle: true,
     parent,
     zIndex: Z_TEXT,
     rectangle: { column: 2 + offsetColumn, row: 1 + offsetRow, width: innerWidth, height: 1 },
     theme: { base: C.amber },
-    text: new Computed(() => `VALIDATE  [${runStatusLabel(runStatus.value)}]`),
+    text: new Computed(() => blanked.value ? " " : `VALIDATE  [${runStatusLabel(runStatus.value)}]`),
   }));
 
   add(new Label({
+    overwriteRectangle: true,
     parent,
     zIndex: Z_TEXT,
     rectangle: { column: 2 + offsetColumn, row: 2 + offsetRow, width: innerWidth, height: 1 },
     theme: { base: C.amberMuted },
-    text: "End-to-end S3 validation.  Press r to re-run.",
+    text: new Computed((): string => blanked.value ? " " : "End-to-end S3 validation.  Press r to re-run."),
   }));
 
   const stepAreaTop = 4 + offsetRow;
@@ -173,6 +177,7 @@ export function createValidatePane(
   }));
 
   add(new Label({
+    overwriteRectangle: true,
     parent,
     zIndex: Z_TEXT,
     rectangle: { column: 2 + offsetColumn, row: stepAreaTop, width: innerWidth, height: 1 },
@@ -183,6 +188,7 @@ export function createValidatePane(
   for (let rowIndex = 0; rowIndex < stepRows; rowIndex++) {
     const ri = rowIndex;
     add(new Label({
+    overwriteRectangle: true,
       parent,
       zIndex: Z_TEXT,
       rectangle: {
@@ -193,6 +199,7 @@ export function createValidatePane(
       },
       theme: { base: C.amberMuted },
       text: new Computed(() => {
+        if (blanked.value) return " ";
         const states = stepStates.value;
         const frame = spinnerFrame.value;
         if (ri >= states.length) return " ";
@@ -209,6 +216,7 @@ export function createValidatePane(
 
   const summaryRow = stepAreaTop + frameHeight + 1;
   add(new Label({
+    overwriteRectangle: true,
     parent,
     zIndex: Z_TEXT,
     rectangle: { column: 2 + offsetColumn, row: summaryRow, width: innerWidth, height: 1 },
@@ -220,7 +228,16 @@ export function createValidatePane(
     for (const c of components) c.visible.value = v;
   };
 
+  // Call BEFORE setVisible(false). While components are still visible, this
+  // forces their TextObjects to write blank content to the canvas so stale
+  // step labels don't bleed through onto other panes. Mirrors health.ts.
+  const clearDisplay = (): void => {
+    blanked.value = true;
+    summaryLine.value = " ";
+  };
+
   const reset = (): void => {
+    blanked.value = false;
     stepStates.value = [];
     runStatus.value = "idle";
     spinnerFrame.value = 0;
@@ -266,6 +283,7 @@ export function createValidatePane(
     setVisible,
     runSteps,
     reset,
+    clearDisplay,
     isRunning: () => _running,
     destroy: () => components.forEach((c) => c.destroy()),
   };

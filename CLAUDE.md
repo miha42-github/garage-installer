@@ -16,9 +16,27 @@ deno task test          # Unit tests (services layer only)
 deno task compile       # Build binary for current platform
 deno task build-all     # Cross-compile Linux/macOS/Windows
 
-# Run with legacy CLI instead of TUI
-GARAGE_USE_LEGACY_CLI=1 deno task dev
+# Run the deno_tui screen instead of the default prompt-driven wizard.
+# The TUI has known rendering reliability bugs and no bucket/key admin
+# screen — only opt in if you're actively working on src/tui/.
+GARAGE_USE_TUI=1 deno task dev
 ```
+
+---
+
+## garage-tui (companion status + bucket/key admin dashboard)
+
+`garage-tui/` is a **separate Go module**, not part of the Deno app above —
+a real-time monitoring and bucket/key administration dashboard (Bubble
+Tea) that runs alongside `deno task dev`, not instead of it. It exists
+because the deno_tui screen turned out to have unfixable-in-scope
+rendering reliability bugs; see [`NEW_TUI_PLAN.md`](NEW_TUI_PLAN.md) for
+why Go, [`PHASE_1_GARAGE_INSTALLER.md`](PHASE_1_GARAGE_INSTALLER.md) for
+status/monitoring, and
+[`PHASE_2_GARAGE_INSTALLER.md`](PHASE_2_GARAGE_INSTALLER.md) for
+bucket/key create/delete/permissions and the guided bucket-user flow.
+Config edits and install/uninstall still stay in the Deno wizard. See
+`garage-tui/README.md` for how to run and test it.
 
 ---
 
@@ -65,8 +83,8 @@ src/
 
 ### Execution paths
 
-- **New (default):** `mod.ts → runTUI() → src/tui/main.ts → wizardAdapter → workflows`
-- **Legacy:** `mod.ts → Wizard class → workflows` (set `GARAGE_USE_LEGACY_CLI=1`)
+- **Default:** `mod.ts → Wizard class → workflows` — prompt-driven wizard (cliffy). Includes install, validate, health report, and bucket/key admin.
+- **TUI (opt-in, `GARAGE_USE_TUI=1`):** `mod.ts → runTUI() → src/tui/main.ts → wizardAdapter → workflows` — deno_tui screen covering config/validate/health only. Known rendering bugs (see git history on config.ts/validate.ts/health.ts); no bucket/key admin screen.
 
 ---
 
