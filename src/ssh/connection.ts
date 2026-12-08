@@ -1,5 +1,5 @@
 import { Client } from "ssh2";
-import type { NodeConfig } from "../wizard.ts";
+import type { NodeConfig } from "../wizard/types.ts";
 import { getLogger } from "../logger.ts";
 
 export interface ExecResult {
@@ -38,11 +38,9 @@ export class SSHConnection {
         // See: https://github.com/mscdex/ssh2#client-methods
         algorithms: {
           cipher: [
-            // Most basic widely-supported ciphers
+            // Ultra-minimal set known to work in compiled ssh2 on macOS (LibreSSL)
             'aes128-ctr',
             'aes256-ctr',
-            'aes128-cbc',
-            'aes256-cbc',
           ],
           serverHostKey: [
             'ssh-rsa',

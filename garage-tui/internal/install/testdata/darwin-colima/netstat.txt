@@ -1,0 +1,27 @@
+Active Internet connections (including servers)
+Proto Recv-Q Send-Q  Local Address                                 Foreign Address                               (state)    
+tcp4       0      0  127.0.0.1.59636        *.*                    LISTEN     
+tcp6       0      0  fe80::1.59157 *.*                    LISTEN     
+tcp6       0      0  fe80::1.59156 *.*                    LISTEN     
+tcp4       0      0  *.8000                 *.*                    LISTEN     
+tcp4       0      0  127.0.0.1.8889         *.*                    LISTEN     
+tcp4       0      0  127.0.0.1.8888         *.*                    LISTEN     
+tcp4       0      0  127.0.0.1.32771        *.*                    LISTEN     
+tcp4       0      0  127.0.0.1.10000        *.*                    LISTEN     
+tcp4       0      0  127.0.0.1.4040         *.*                    LISTEN     
+tcp4       0      0  127.0.0.1.5434         *.*                    LISTEN     
+tcp4       0      0  127.0.0.1.19531        *.*                    LISTEN     
+tcp4       0      0  *.3000                 *.*                    LISTEN     
+tcp4       0      0  127.0.0.1.32768        *.*                    LISTEN     
+tcp46      0      0  *.53                   *.*                    LISTEN     
+tcp4       0      0  127.0.0.1.58804        *.*                    LISTEN     
+tcp46      0      0  *.11434                *.*                    LISTEN     
+tcp4       0      0  *.9090                 *.*                    LISTEN     
+tcp4       0      0  *.88                   *.*                    LISTEN     
+tcp6       0      0  *.88                   *.*                    LISTEN     
+tcp4       0      0  127.0.0.1.8021         *.*                    LISTEN     
+tcp6       0      0  ::1.8021               *.*                    LISTEN     
+tcp4       0      0  *.5900                 *.*                    LISTEN     
+tcp6       0      0  *.5900                 *.*                    LISTEN     
+tcp4       0      0  *.22                   *.*                    LISTEN     
+tcp6       0      0  *.22                   *.*                    LISTEN     

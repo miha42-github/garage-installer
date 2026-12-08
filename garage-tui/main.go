@@ -1,0 +1,106 @@
+// Command garage-tui installs, monitors and manages Garage clusters. With
+// no arguments it opens the shell (internal/tui/shell): one TUI with
+// Clusters, Install, Monitor, Manage and Uninstall. `garage-tui install
+// --silent ...` installs without any TUI, and `garage-tui monitor --json`
+// prints the monitor's data as JSON lines. See PHASE_3_GARAGE_INSTALLER.md.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"garage-tui/internal/install"
+	"garage-tui/internal/tui/shell"
+)
+
+func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "install":
+			os.Exit(runInstall(os.Args[2:]))
+		case "monitor":
+			os.Exit(runMonitor(os.Args[2:]))
+		}
+	}
+
+	configPath := flag.String("config", "", "preselect a cluster config file")
+	clusterName := flag.String("cluster", "", "preselect ~/.garage-installer/clusters/<name>.json")
+	interval := flag.Duration("interval", 2*time.Second, "polling interval for metrics (1s-10s; +/- in Monitor)")
+	flag.Usage = usage
+	flag.Parse()
+	if *configPath != "" && *clusterName != "" {
+		fmt.Fprintln(os.Stderr, "garage-tui: use either -config or -cluster, not both")
+		os.Exit(2)
+	}
+	os.Exit(runShell(shell.Options{Interval: *interval, Cluster: *clusterName, ConfigPath: *configPath}))
+}
+
+func usage() {
+	fmt.Fprint(os.Stderr, `garage-tui: install, monitor and manage Garage clusters
+
+  garage-tui [-cluster NAME | -config FILE] [-interval 2s]
+      Open the shell. Without flags the legacy ~/.garage-installer/config.json
+      cluster is selected if it exists.
+
+  garage-tui install
+      Open the shell at Install.
+
+  garage-tui install --silent --host HOST [--user garage] [--cluster NAME]
+                     [--workdir ~/garage] [--capacity 100] [--version latest]
+      Install a single node without the TUI. Re-run the same command to resume.
+
+  garage-tui monitor --json [-cluster NAME | -config FILE] [-i 2s] [-n 0]
+      Print one JSON object per poll (metrics, rates, health) without the TUI.
+      -n 0 runs until Ctrl+C. The first poll has no rates yet (null). Status
+      is fetched every 5s and buckets/keys every 15s; in between those
+      fields are null and statusFetched/listsFetched are false.
+`)
+}
+
+func runShell(opts shell.Options) int {
+	final, err := tea.NewProgram(shell.New(opts)).Run()
+	if m, ok := final.(shell.Model); ok {
+		m.Close()
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "garage-tui:", err)
+		return 1
+	}
+	return 0
+}
+
+func runInstall(args []string) int {
+	fs := flag.NewFlagSet("install", flag.ContinueOnError)
+	fs.Usage = usage
+	silent := fs.Bool("silent", false, "install without the TUI")
+	host := fs.String("host", "", "SSH host or ~/.ssh/config alias of the node")
+	user := fs.String("user", "garage", "unprivileged service user on the node")
+	cluster := fs.String("cluster", "", "cluster name (default: derived from --host)")
+	workdir := fs.String("workdir", "~/garage", "workdir on the node, inside the user's home")
+	capacity := fs.Int("capacity", 100, "capacity in GiB")
+	version := fs.String("version", "latest", "Garage version tag, or latest")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if !*silent {
+		return runShell(shell.Options{Interval: 2 * time.Second, StartIn: "install"})
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	err := install.RunSilent(ctx, install.Settings{
+		ClusterName: *cluster, Host: *host, SSHUser: *user, Workdir: *workdir,
+		CapacityGB: *capacity, GarageVersion: *version,
+	}, os.Stdout)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "garage-tui install:", err)
+		return 1
+	}
+	return 0
+}

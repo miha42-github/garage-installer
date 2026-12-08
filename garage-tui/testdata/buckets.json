@@ -1,0 +1,32 @@
+[
+  {
+    "created": "2026-07-15T04:05:36.791Z",
+    "globalAliases": [],
+    "id": "4ec9df0f108a6501955d8857ab1705a2f215891eb3c3352e992021f33842a912",
+    "localAliases": []
+  },
+  {
+    "created": "2026-04-26T01:51:04.104Z",
+    "globalAliases": [
+      "vault-data"
+    ],
+    "id": "6db19f839cef4112d44c44d34cedf397d9790fc05ae25c7efc11ba1a96f616f3",
+    "localAliases": []
+  },
+  {
+    "created": "2026-07-18T04:18:12.464Z",
+    "globalAliases": [
+      "vault-backup"
+    ],
+    "id": "7515b7a5848714dee0b723d645474aed8833d073024950845308ec8e4ee95bbe",
+    "localAliases": []
+  },
+  {
+    "created": "2026-04-26T01:53:47.147Z",
+    "globalAliases": [
+      "vault-metadata"
+    ],
+    "id": "ff97e847ae5ad805c88993a242ac1ac4816ef0ab398ba8b77db61a677d89beae",
+    "localAliases": []
+  }
+]
