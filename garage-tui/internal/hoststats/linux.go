@@ -6,7 +6,6 @@
 package hoststats
 
 import (
-	"bufio"
 	"fmt"
 	"path"
 	"strconv"
@@ -19,7 +18,14 @@ import (
 // Raw is one reading. Counters are cumulative; Derive turns two readings
 // into rates.
 type Raw struct {
-	At time.Time
+	At       time.Time
+	Platform string // "linux" | "darwin"
+
+	// macOS has no cumulative CPU ticks or Linux-style memory fields:
+	// its reading carries the busy % and "used" memory directly.
+	CPUPercentDirect *float64
+	MemUsedDirect    uint64
+	HasMemUsed       bool
 
 	CPUTotal, CPUIdle float64 // jiffies; idle includes iowait
 	CPUs              int
@@ -36,7 +42,7 @@ type Raw struct {
 	DiskFound       bool
 	DiskRead        uint64 // bytes
 	DiskWrite       uint64 // bytes
-	DiskIOTicksMs   uint64 // time the device was busy
+	DiskIOTicksMs   uint64 // time the device was busy (Linux only)
 	HasContainer    bool
 	ContainerCPUUs  uint64 // cgroup cpu.stat usage_usec
 	ContainerMem    uint64 // cgroup memory.current
@@ -59,6 +65,7 @@ echo "==> diskstats"; cat /proc/diskstats
 `)
 	fmt.Fprintf(&b, "D=%s; [ -d \"$D\" ] || D=\"$HOME\"\n", dirExpr)
 	b.WriteString(`echo "==> datadev"; readlink -f "$(df -P "$D" | awk 'NR==2{print $1}')"
+echo "==> datamajmin"; mountpoint -d "$(df -P "$D" | awk 'NR==2{print $6}')" 2>/dev/null
 `)
 	if isHex(containerID) {
 		fmt.Fprintf(&b, `for c in /sys/fs/cgroup/system.slice/docker-%[1]s.scope /sys/fs/cgroup/docker/%[1]s; do
@@ -94,21 +101,7 @@ func (e ErrUnsupported) Error() string {
 
 // ParseLinux reads linuxScript's output.
 func ParseLinux(out string, at time.Time) (*Raw, error) {
-	sections := map[string][]string{}
-	cur := ""
-	sc := bufio.NewScanner(strings.NewReader(out))
-	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	for sc.Scan() {
-		line := sc.Text()
-		if name, ok := strings.CutPrefix(line, "==> "); ok {
-			cur = name
-			sections[cur] = []string{}
-			continue
-		}
-		if cur != "" {
-			sections[cur] = append(sections[cur], line)
-		}
-	}
+	sections := splitSections(out)
 	if u, ok := sections["unsupported"]; ok {
 		os := "this platform"
 		if len(u) > 0 {
@@ -121,7 +114,7 @@ func ParseLinux(out string, at time.Time) (*Raw, error) {
 			return nil, fmt.Errorf("host stats: no %s in the output", need)
 		}
 	}
-	r := &Raw{At: at}
+	r := &Raw{At: at, Platform: "linux"}
 
 	for _, l := range sections["stat"] {
 		f := strings.Fields(l)
@@ -203,8 +196,24 @@ func ParseLinux(out string, at time.Time) (*Raw, error) {
 	if l := sections["datadev"]; len(l) > 0 && strings.HasPrefix(strings.TrimSpace(l[0]), "/dev/") {
 		r.DiskDevice = path.Base(strings.TrimSpace(l[0]))
 	}
+	// "/dev/root" (common in VMs, e.g. Colima's) isn't a symlink and
+	// names no diskstats row: fall back to the mount's major:minor.
+	majmin := ""
+	if l := sections["datamajmin"]; len(l) > 0 {
+		majmin = strings.TrimSpace(l[0])
+	}
 	for _, l := range sections["diskstats"] {
 		f := strings.Fields(l)
+		if len(f) < 13 || f[2] != r.DiskDevice {
+			continue
+		}
+		majmin = "" // matched by name
+	}
+	for _, l := range sections["diskstats"] {
+		f := strings.Fields(l)
+		if len(f) >= 13 && majmin != "" && f[0]+":"+f[1] == majmin {
+			r.DiskDevice = f[2]
+		}
 		if len(f) < 13 || f[2] != r.DiskDevice {
 			continue
 		}

@@ -1,6 +1,6 @@
 # Phase 4 Plan — Monitoring v2 (Prometheus + host stats, htop/macmon-style)
 
-**Status:** M1–M5 done (2026-12-07); notes in §10–§14. M6 waits for Phase 3 Stage B (the mac-node-1 install); data sources already checked, see PHASE_3 §12.
+**Status:** M1–M6 done (2026-12-07 to 2026-12-08); notes in §10–§15.
 
 Phase 1 gave `garage-tui` a status dashboard built on the admin API: node
 up/down, health, partitions, buckets and keys. That answers *"is it up?"*.
@@ -425,7 +425,7 @@ unreachable over SSH.
 4. **The Overview body now repeats** the health line from the strip. M4
    replaces it with the tiles.
 5. Only Linux hosts are read. macOS nodes report "host stats aren't
-   supported on Darwin yet" until M6.
+   supported on Darwin yet" until M6 (done, §15).
 
 ## 13. M4 notes (2026-12-07)
 
@@ -538,3 +538,32 @@ the shell was on OVERVIEW. Requests, latency, errors (the deliberate
    and nothing in it.
 4. **The first frame of every rate is 0 / `–`**: a rate needs two
    scrapes, so with a 2 s tick the tables fill in after about 4 s.
+
+## 15. M6 notes (2026-12-08)
+
+**Built.**
+- **`hoststats/darwin.go`.** For a node with `platform: darwin`, one SSH command reads the Mac. Everything runs as an unprivileged user, and the script avoids globs because the login shell is zsh.
+  - **CPU:** `top -l 2 -n 0 -s 1` (the second sample).
+  - **Memory:** `vm_stat`, counted the way Activity Monitor and macmon count "used".
+  - **Load, uptime, swap:** `sysctl`.
+  - **Network:** `netstat -ibn` on the default-route interface.
+  - **Disk I/O:** `ioreg` IOBlockStorageDriver statistics for the physical disk under the data dir. The disk is found once with `diskutil` (APFS physical store) and cached.
+- **The Colima VM.** At the same time, `colima ssh -- sh -c '<the Linux script>'` reads the VM, including the Garage container's cgroup.
+  - `Stats` gains `platform`, `vm` and `vmError`.
+  - On a Mac the container's figures are lifted into `container`, so the tiles, meter strip and `monitor --json` keep their shape.
+  - If the VM read fails, the Mac's figures are still returned.
+- **The Linux script falls back to the data mount's major:minor** (`mountpoint -d`). Colima mounts `/` from `/dev/root`, which matches no `/proc/diskstats` row.
+- **NODES cards show labelled host lines:** `host:` (Linux), or `Mac:` and `VM:` (Colima), then `container:`. Each line has CPU of N cores, memory, load, network and disk r/w (busy % where there is one). The lines are cut to the card's width.
+
+**Acceptance.** NODES on mac-node-1 shows the Mac line (16 cores, 26.8/128G, disk0) and the VM line (2 cores, 0.2/1.9G, vda1), each labelled, plus the container. The live test passes on mac-node-1 (darwin) and linux-node (Linux, unchanged). Golden tests use two scrubbed mac-node-1 captures.
+
+**Findings.**
+1. **No CPU ticks without root on macOS.** `ps -A -o %cpu` summed to 3 % while `top` read 11 %, because ps misses kernel time. So CPU comes from top's 1 s sample. A macOS host poll therefore takes about 1.2–1.5 s (the VM read runs alongside it). That's fine at the 2 s tick.
+2. **Mac "used" memory matches macmon:** 27.3–27.4 GiB of 128 by both. `top`'s PhysMem "used" (78G) includes file cache.
+3. **macOS has no disk busy %** (no io-ticks counter without root), so it's shown as none rather than 0, and the busy tile takes the worst Linux node.
+4. **DATA in the meter strip is the Mac's whole volume** (569/926G). The data dir shares the Mac's data volume, and Garage reports the filesystem, not the 10 GiB layout capacity.
+5. **Garage reported the container ID as its hostname** on both installs (mac-node-1 `786cae…`, linux-node `757845…`), so NODES never matched Garage's view to the node ("ssh ok, no garage status yet").
+   - New installs now set `hostname:` in docker-compose.yml to the node's name (valid DNS names only, never an IP).
+   - For existing single-node clusters, NODES pairs the one node with the one status entry.
+   - The two existing containers keep their IDs until their compose file gets a `hostname:` line and the container is recreated. That's an operator decision: it restarts Garage.
+6. **macmon 0.11** (`macmon pipe -s 1`, about 0.8 s) is installed on mac-node-1. It adds power, temperature and E/P-core figures. Not used: optional, and later.

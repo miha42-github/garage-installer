@@ -2,6 +2,7 @@ package hoststats
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +13,7 @@ import (
 // container) and serialises as null, never as 0.
 type Stats struct {
 	At         time.Time `json:"at"`
+	Platform   string    `json:"platform"` // "linux" | "darwin"
 	CPUs       int       `json:"cpus"`
 	CPUPercent *float64  `json:"cpuPercent"` // all cores, 0–100
 
@@ -31,9 +33,15 @@ type Stats struct {
 	DiskDevice string   `json:"diskDevice,omitempty"`
 	DiskReadB  *float64 `json:"diskReadBytesPerSec"`
 	DiskWriteB *float64 `json:"diskWriteBytesPerSec"`
-	DiskBusy   *float64 `json:"diskBusyPercent"`
+	DiskBusy   *float64 `json:"diskBusyPercent"` // nil on macOS (no io ticks)
 
 	Container *ContainerStats `json:"container"`
+
+	// VM is the Colima VM's own view on a macOS node (the host figures
+	// above are the Mac's); the Garage container lives in the VM, but
+	// its figures are lifted into Container above. nil on Linux.
+	VM      *Stats `json:"vm,omitempty"`
+	VMError string `json:"vmError,omitempty"`
 }
 
 // ContainerStats is the Garage container's cgroup.
@@ -49,14 +57,21 @@ func ptr(v float64) *float64 { return &v }
 // Derive digests cur, using prev (may be nil) for rates.
 func Derive(prev, cur *Raw) Stats {
 	st := Stats{
-		At: cur.At, CPUs: cur.CPUs,
+		At: cur.At, Platform: cur.Platform, CPUs: cur.CPUs,
 		MemTotal: cur.MemTotal, MemAvailable: cur.MemAvailable,
 		SwapTotal: cur.SwapTotal, SwapUsed: sub(cur.SwapTotal, cur.SwapFree),
 		Load: cur.Load, UptimeSeconds: cur.UptimeSeconds,
 		NetIfaces: cur.NetIfaces, DiskDevice: cur.DiskDevice,
 	}
-	cached := sub(cur.Cached+cur.SReclaimable, cur.Shmem)
-	st.MemUsed = sub(cur.MemTotal, cur.MemFree+cur.Buffers+cached)
+	if cur.HasMemUsed {
+		st.MemUsed = cur.MemUsedDirect
+	} else {
+		cached := sub(cur.Cached+cur.SReclaimable, cur.Shmem)
+		st.MemUsed = sub(cur.MemTotal, cur.MemFree+cur.Buffers+cached)
+	}
+	if cur.CPUPercentDirect != nil {
+		st.CPUPercent = ptr(*cur.CPUPercentDirect)
+	}
 	if st.NetIfaces == nil {
 		st.NetIfaces = []string{}
 	}
@@ -68,7 +83,7 @@ func Derive(prev, cur *Raw) Stats {
 		return st // first reading, or the host rebooted
 	}
 	dt := cur.At.Sub(prev.At).Seconds()
-	if d := cur.CPUTotal - prev.CPUTotal; d > 0 {
+	if d := cur.CPUTotal - prev.CPUTotal; d > 0 && cur.CPUPercentDirect == nil {
 		st.CPUPercent = ptr(clamp(100 * (d - (cur.CPUIdle - prev.CPUIdle)) / d))
 	}
 	if len(cur.NetIfaces) > 0 && strings.Join(cur.NetIfaces, ",") == strings.Join(prev.NetIfaces, ",") {
@@ -78,7 +93,7 @@ func Derive(prev, cur *Raw) Stats {
 	if cur.DiskFound && prev.DiskFound && cur.DiskDevice == prev.DiskDevice {
 		st.DiskReadB = rate(prev.DiskRead, cur.DiskRead, dt)
 		st.DiskWriteB = rate(prev.DiskWrite, cur.DiskWrite, dt)
-		if b := rate(prev.DiskIOTicksMs, cur.DiskIOTicksMs, dt); b != nil {
+		if b := rate(prev.DiskIOTicksMs, cur.DiskIOTicksMs, dt); b != nil && cur.Platform != "darwin" {
 			st.DiskBusy = ptr(clamp(*b / 10)) // ms busy per s → %
 		}
 	}
@@ -126,15 +141,28 @@ type Collector struct {
 	DockerCommand func(args string) string
 	DataDir       string // Garage's data dir on the node ("" = $HOME)
 	Container     string // container name, normally "garage"
+	// Platform "darwin" reads the Mac and, through `colima ssh`, the
+	// Colima VM the container runs in. Anything else is Linux.
+	Platform string
 
 	mu          sync.Mutex
 	prev        *Raw
+	prevVM      *Raw
 	containerID string
 	idTried     time.Time
+	disk        string // macOS: physical disk under the data dir
+	diskTried   time.Time
 }
+
+// colimaPath: colima needs limactl (and checks for docker) on a PATH that
+// non-interactive SSH sessions on macOS don't have.
+const colimaPath = "PATH=/opt/homebrew/bin:/usr/local/bin:$PATH "
 
 // Poll reads the host once and digests it.
 func (c *Collector) Poll(ctx context.Context) (*Stats, error) {
+	if c.Platform == "darwin" {
+		return c.pollDarwin(ctx)
+	}
 	id := c.resolveContainer(ctx)
 	out, err := c.Runner.Run(ctx, linuxScript(dirExpr(c.DataDir), id))
 	if err != nil {
@@ -153,6 +181,76 @@ func (c *Collector) Poll(ctx context.Context) (*Stats, error) {
 	c.mu.Unlock()
 	st := Derive(prev, cur)
 	return &st, nil
+}
+
+// pollDarwin reads the Mac and the Colima VM concurrently (top's 1 s
+// sample dominates); a VM failure keeps the Mac's figures.
+func (c *Collector) pollDarwin(ctx context.Context) (*Stats, error) {
+	id := c.resolveContainer(ctx)
+	disk := c.resolveDisk(ctx)
+
+	type vmResult struct {
+		raw *Raw
+		err error
+	}
+	vmc := make(chan vmResult, 1)
+	go func() {
+		// In the VM, $HOME is the VM user's (/home/<user>.guest, on the
+		// VM disk); the data dir itself is a virtiofs mount of the Mac's.
+		out, err := c.Runner.Run(ctx, colimaPath+"colima ssh -- sh -c "+shellQuote(linuxScript(`"$HOME"`, id)))
+		if err != nil {
+			vmc <- vmResult{err: fmt.Errorf("colima ssh: %w", err)}
+			return
+		}
+		raw, err := ParseLinux(string(out), time.Now())
+		vmc <- vmResult{raw, err}
+	}()
+
+	out, err := c.Runner.Run(ctx, darwinScript(dirExpr(c.DataDir)))
+	vm := <-vmc
+	if err != nil {
+		return nil, err
+	}
+	cur, err := ParseDarwin(string(out), time.Now(), disk)
+	if err != nil {
+		return nil, err
+	}
+
+	c.mu.Lock()
+	prev, prevVM := c.prev, c.prevVM
+	c.prev = cur
+	if vm.err == nil {
+		c.prevVM = vm.raw
+		if id != "" && !vm.raw.HasContainer {
+			c.containerID = ""
+		}
+	}
+	c.mu.Unlock()
+
+	st := Derive(prev, cur)
+	if vm.err != nil {
+		st.VMError = vm.err.Error()
+		return &st, nil
+	}
+	v := Derive(prevVM, vm.raw)
+	st.Container, v.Container = v.Container, nil
+	st.VM = &v
+	return &st, nil
+}
+
+// resolveDisk finds the physical disk under the data dir once (retrying
+// every 5 minutes while it can't).
+func (c *Collector) resolveDisk(ctx context.Context) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.disk != "" || time.Since(c.diskTried) < 5*time.Minute {
+		return c.disk
+	}
+	c.diskTried = time.Now()
+	if out, err := c.Runner.Run(ctx, diskutilScript(dirExpr(c.DataDir))); err == nil {
+		c.disk = ParseDiskutil(string(out))
+	}
+	return c.disk
 }
 
 // resolveContainer finds the container's full ID (needed for its cgroup
