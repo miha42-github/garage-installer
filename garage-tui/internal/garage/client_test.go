@@ -517,3 +517,20 @@ func TestLayoutGuards(t *testing.T) {
 		t.Errorf("payloads reached the runner: %v", r.receivedPayloads)
 	}
 }
+
+func TestGetBucketInfo(t *testing.T) {
+	r := &fakeRunner{responses: map[string][]byte{"GetBucketInfo": []byte(`{"id":"b1","globalAliases":["vault-data"],"objects":42,"bytes":1048576,"unfinishedUploads":1,"unfinishedMultipartUploads":0,"keys":[],"quotas":{}}`)}}
+	info, err := New(r).GetBucketInfo(context.Background(), "b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(r.receivedPayloads["GetBucketInfo"]); got != `{"id":"b1"}` {
+		t.Errorf("payload = %s", got)
+	}
+	if info.Objects != 42 || info.Bytes != 1<<20 || info.UnfinishedUploads != 1 || info.GlobalAliases[0] != "vault-data" {
+		t.Errorf("info = %+v", info)
+	}
+	if _, err := New(&fakeRunner{}).GetBucketInfo(context.Background(), " "); err == nil {
+		t.Error("blank id accepted")
+	}
+}

@@ -134,6 +134,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.handleDialogKey(msg)
 		}
 
+		if msg.String() != "ctrl+c" && m.activeTab == tabActivity {
+			if act, handled := m.act.HandleKey(msg, m.activityTables()); handled {
+				m.act = act
+				return m, nil
+			}
+		}
+
 		switch msg.String() {
 		case "ctrl+c":
 			m.quitting = true
@@ -143,7 +150,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			return m.exitCmd()
-		case "1", "2", "3", "4":
+		case "1", "2", "3", "4", "5":
 			return m.switchTab(0, int(msg.String()[0]-'1'))
 		case "tab", "right":
 			return m.switchTab(1, -1)
@@ -184,13 +191,26 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.hist != nil {
 			screens.RecordTiles(m.hist, snap)
 		}
+		prev, first := m.snapshot, !m.hasSnapshot
 		m.snapshot = mergeSnapshot(m.snapshot, snap)
+		growing := m.hist != nil && screens.ResyncGrowing(m.hist, snap.FetchedAt)
+		for _, e := range detectEvents(prev, m.snapshot, first, growing, m.resyncGrowing) {
+			m.appendEvent(fmt.Sprintf("[%s] %s", snap.FetchedAt.Format("15:04:05"), e))
+		}
+		m.resyncGrowing = growing
+		for id, info := range snap.BucketInfo {
+			if m.bucketBase == nil {
+				m.bucketBase = map[string]garage.BucketInfo{}
+			}
+			if _, ok := m.bucketBase[id]; !ok {
+				m.bucketBase[id] = info
+			}
+		}
 		if snap.StatusFetched {
 			m.lastStatusAt = snap.FetchedAt
 			if snap.ClusterErr == nil {
 				m.lastGoodAt = snap.FetchedAt
 			}
-			m.appendEvent(summarizeSnapshot(snap))
 		}
 		if snap.ListsFetched {
 			m.lastListsAt = snap.FetchedAt
@@ -602,34 +622,16 @@ func mergeSnapshot(old, next poller.Snapshot) poller.Snapshot {
 		}
 	}
 	if !next.ListsFetched {
-		merged.Buckets, merged.Keys = old.Buckets, old.Keys
+		merged.Buckets, merged.Keys, merged.BucketInfo = old.Buckets, old.Keys, old.BucketInfo
 	}
 	if next.ClusterErr != nil {
 		merged.Status = old.Status
 		merged.Health = old.Health
 		merged.Buckets = old.Buckets
 		merged.Keys = old.Keys
+		merged.BucketInfo = old.BucketInfo
 	}
 	return merged
-}
-
-// summarizeSnapshot produces one event-log line per poll cycle.
-func summarizeSnapshot(snap poller.Snapshot) string {
-	ts := snap.FetchedAt.Format("15:04:05")
-	if snap.ClusterErr != nil {
-		return fmt.Sprintf("[%s] poll failed: %s", ts, screens.TruncateErr(snap.ClusterErr, eventLogErrMax))
-	}
-
-	var down []string
-	for _, r := range snap.NodeResults {
-		if r.Err != nil {
-			down = append(down, r.Alias)
-		}
-	}
-	if len(down) > 0 {
-		return fmt.Sprintf("[%s] poll ok, unreachable: %v", ts, down)
-	}
-	return fmt.Sprintf("[%s] poll ok, all nodes reachable", ts)
 }
 
 // Poll interval bounds for +/- (PHASE_4 §3.3).
@@ -650,4 +652,10 @@ func nextWindow(d time.Duration) time.Duration {
 	return windows[0]
 }
 
-func (m Model) monitorTab() bool { return m.activeTab == tabOverview || m.activeTab == tabNodes }
+func (m Model) monitorTab() bool {
+	return m.activeTab == tabOverview || m.activeTab == tabNodes || m.activeTab == tabActivity
+}
+
+func (m Model) activityTables() [screens.NumTables]screens.Table {
+	return screens.BuildTables(m.snapshot, m.bucketBase)
+}

@@ -31,9 +31,10 @@ const (
 	tabNodes
 	tabBuckets
 	tabKeys
+	tabActivity
 )
 
-var tabOrder = []tab{tabOverview, tabNodes, tabBuckets, tabKeys}
+var tabOrder = []tab{tabOverview, tabNodes, tabActivity, tabBuckets, tabKeys}
 
 func (t tab) label() string {
 	switch t {
@@ -45,6 +46,8 @@ func (t tab) label() string {
 		return "BUCKETS"
 	case tabKeys:
 		return "KEYS"
+	case tabActivity:
+		return "ACTIVITY"
 	default:
 		return "?"
 	}
@@ -113,6 +116,13 @@ type Model struct {
 	window                    time.Duration
 	tileStyle                 screens.TileStyle
 	lastStatusAt, lastListsAt time.Time
+
+	// ACTIVITY tab state, and each bucket's size when first seen this
+	// session (its Δ columns).
+	act        screens.ActivityState
+	bucketBase map[string]garage.BucketInfo
+
+	resyncGrowing bool // last poll's RESYNC warning state, for its events
 }
 
 var genCounter uint64
@@ -137,7 +147,7 @@ func NewEmbedded(nodes []poller.Node, interval time.Duration) Model {
 func (m *Model) SetMode(mode int) {
 	switch mode {
 	case ModeMonitor:
-		m.tabs = []tab{tabOverview, tabNodes}
+		m.tabs = []tab{tabOverview, tabNodes, tabActivity}
 	case ModeManage:
 		m.tabs = []tab{tabBuckets, tabKeys}
 	default:

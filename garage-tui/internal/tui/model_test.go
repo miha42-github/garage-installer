@@ -117,8 +117,12 @@ func TestTabSwitch_ViaKeyPress(t *testing.T) {
 	}
 
 	m = drive(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	if m.activeTab != tabActivity {
+		t.Errorf("after tab, activeTab = %v, want tabActivity", m.activeTab)
+	}
+	m = drive(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
 	if m.activeTab != tabBuckets {
-		t.Errorf("after tab, activeTab = %v, want tabBuckets", m.activeTab)
+		t.Errorf("after a second tab, activeTab = %v, want tabBuckets", m.activeTab)
 	}
 }
 

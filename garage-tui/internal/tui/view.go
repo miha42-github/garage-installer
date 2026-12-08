@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -56,7 +57,7 @@ func (m Model) showMeters() bool {
 	if !m.hasSnapshot || m.dialog != dialogNone || (m.height > 0 && m.height < 30) {
 		return false
 	}
-	return m.activeTab == tabOverview || m.activeTab == tabNodes
+	return m.activeTab == tabOverview || m.activeTab == tabNodes || m.activeTab == tabActivity
 }
 
 // Hint is the key help for the shell's footer.
@@ -68,6 +69,8 @@ func (m Model) Hint() string {
 	switch m.activeTab {
 	case tabOverview, tabNodes:
 		extra = fmt.Sprintf("  [v] %s  [w] %s  [+/-] interval", m.tileStyle, windowName(m.window))
+	case tabActivity:
+		extra = "  " + m.act.Hint()
 	case tabBuckets:
 		extra = "  [↑↓] select  [c] create  [d] delete  [u] new bucket user"
 	case tabKeys:
@@ -112,6 +115,16 @@ func (m Model) renderActiveTab(width int) string {
 		return screens.Buckets(width, m.snapshot, m.hasSnapshot, m.selectedBucket)
 	case tabKeys:
 		return screens.Keys(width, m.snapshot, m.hasSnapshot, m.selectedKey)
+	case tabActivity:
+		tables := m.activityTables()
+		rows, hidden, waiting := m.act.Prepare(tables)
+		// Rows that fit: the terminal minus the shell's chrome, meter
+		// strip, table header/note and event log (about 27 lines).
+		maxRows := 12
+		if m.height > 0 {
+			maxRows = max(4, min(40, m.height-27))
+		}
+		return screens.Activity(width, maxRows, m.act, tables, rows, hidden, waiting)
 	default:
 		if !m.hasSnapshot || m.hist == nil {
 			return screens.Overview(width, m.snapshot, m.hasSnapshot, m.lastGoodAt, time.Now())
@@ -143,7 +156,7 @@ func renderEventLog(width int, events []string) string {
 	}
 	lines := []string{title}
 	for _, e := range events[start:] {
-		lines = append(lines, style.Dim.Render("  "+e))
+		lines = append(lines, "  "+eventStyle(e).Render(e))
 	}
 	for len(lines) < eventLogLines+1 {
 		lines = append(lines, "")
@@ -153,3 +166,16 @@ func renderEventLog(width int, events []string) string {
 }
 
 func windowName(d time.Duration) string { return fmt.Sprintf("%dm", int(d.Minutes())) }
+
+// eventStyle colours an event line by its severity mark (events.go).
+func eventStyle(e string) lipgloss.Style {
+	switch {
+	case strings.Contains(e, "] "+evErr+" "):
+		return style.Err
+	case strings.Contains(e, "] "+evWarn+" "):
+		return style.Warn
+	case strings.Contains(e, "] "+evOK+" "):
+		return style.OK
+	}
+	return style.Dim
+}
