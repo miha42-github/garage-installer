@@ -32,6 +32,9 @@ func RunSilent(ctx context.Context, s Settings, out io.Writer) error {
 	if s.CapacityGB <= 0 {
 		return errors.New("--capacity must be greater than 0")
 	}
+	if err := ValidateRegion(s.Region); err != nil {
+		return fmt.Errorf("--region: %w", err)
+	}
 	if path, err := config.ClusterPath(s.ClusterName); err != nil {
 		return err
 	} else if _, err := os.Stat(path); err == nil {
@@ -104,7 +107,7 @@ func RunSilent(ctx context.Context, s Settings, out io.Writer) error {
 	}
 	p("")
 	p("Garage is installed and healthy.")
-	p("  S3 endpoint   http://%s:%d   (region: garage)", s.Host, Ports.S3)
+	p("  S3 endpoint   http://%s:%d   (region: %s)", s.Host, Ports.S3, s.S3Region())
 	p("  Admin API     http://%s:%d", s.Host, Ports.Admin)
 	p("  Config file   %s  (holds the admin token; mode 0600)", st.ClusterFile)
 	p("  Dashboard     garage-tui -cluster %s", s.ClusterName)

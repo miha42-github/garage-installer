@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -20,6 +22,7 @@ import (
 	"garage-tui/internal/config"
 	"garage-tui/internal/garage"
 	"garage-tui/internal/install"
+	"garage-tui/internal/nodesetup"
 	"garage-tui/internal/sshexec"
 	"garage-tui/internal/tui/nav"
 	"garage-tui/internal/tui/style"
@@ -28,7 +31,8 @@ import (
 type phase int
 
 const (
-	phaseUser phase = iota
+	phaseUser  phase = iota
+	phaseReady       // early readiness check of the node, right after the SSH login works
 	phaseType
 	phaseSettings
 	phasePreflight
@@ -51,7 +55,9 @@ type Model struct {
 
 	// phaseUser
 	userFields []field
-	focus      int
+	focus      int // 0 host, 1 user, 2 node OS
+	nodeOS     nodesetup.OS
+	note       string // one-line result of the last "save guide"
 	client     *sshexec.Client
 
 	// phaseType
@@ -81,13 +87,23 @@ type Model struct {
 
 // New returns the wizard at its first screen.
 func New() Model {
+	// Most people install on the kind of machine they sit at; the node's
+	// real OS is detected once the SSH login works.
+	nodeOS := nodesetup.Ubuntu
+	if runtime.GOOS == "darwin" {
+		nodeOS = nodesetup.MacOS
+	}
 	return Model{
+		nodeOS: nodeOS,
 		userFields: []field{
 			{label: "SSH host", hint: "host name or ~/.ssh/config alias, e.g. linux-node"},
-			{label: "Service user", value: "garage", hint: "the unprivileged user created with the commands above"},
+			{label: "Service user", value: "garage", hint: "the unprivileged user from step 1 of the checklist"},
 		},
 	}
 }
+
+// userRows is the number of rows on the first screen: host, user, OS.
+const userRows = 3
 
 // Close releases the SSH connection.
 func (m Model) Close() {
@@ -182,12 +198,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.client = msg.client
 		m.err = ""
-		m.phase = phaseType
-		return m, nil
+		return m.startReady()
 
 	case preflightMsg:
 		m.busy = ""
 		m.facts, m.checks = msg.facts, msg.checks
+		if m.phase == phaseReady {
+			m.checks = readinessChecks(msg.checks)
+		}
 		return m, nil
 
 	case stepDoneMsg:
@@ -272,7 +290,11 @@ func moveFocus(focus, n int, k tea.KeyPressMsg) (int, bool) {
 func (m Model) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch m.phase {
 	case phaseUser:
-		if f, ok := moveFocus(m.focus, len(m.userFields), k); ok {
+		if k.String() == "ctrl+s" {
+			return m.saveGuide(), nil
+		}
+		m.note = ""
+		if f, ok := moveFocus(m.focus, userRows, k); ok {
 			m.focus = f
 			return m, nil
 		}
@@ -289,13 +311,42 @@ func (m Model) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.err, m.busy = "", "Connecting to "+user+"@"+host+" …"
 			return m, connectCmd(host, user)
 		}
+		if m.focus == 2 {
+			switch k.String() {
+			case "left", "right", "space", " ", "o":
+				m.nodeOS = m.nodeOS.Other()
+			}
+			return m, nil
+		}
 		editField(&m.userFields[m.focus], k)
+		return m, nil
+
+	case phaseReady:
+		switch {
+		case k.String() == "ctrl+s":
+			return m.saveGuide(), nil
+		case isEsc(k):
+			m.phase, m.err = phaseUser, ""
+		case k.String() == "r":
+			m.checks, m.err = nil, ""
+			m.busy = "Re-running the checks …"
+			return m, m.readinessCmd()
+		case isEnter(k):
+			if len(m.checks) == 0 {
+				return m, nil
+			}
+			if install.Blocking(m.checks) {
+				m.err = "finish the failed steps first, then press r to check again"
+				return m, nil
+			}
+			m.err, m.note, m.phase = "", "", phaseType
+		}
 		return m, nil
 
 	case phaseType:
 		switch {
 		case isEsc(k):
-			m.phase = phaseUser
+			m.phase = phaseReady
 		case k.String() == "1" || isEnter(k):
 			m.typeChoice = 1
 			m.phase = phaseSettings
@@ -406,6 +457,7 @@ func defaultSettings(host, latest, latestErr string) []field {
 		{label: "Workdir", value: "~/garage", hint: "on the node, inside the service user's home: compose, garage.toml, data, meta"},
 		{label: "Capacity (GiB)", value: "100", hint: "storage capacity assigned to this node in the layout"},
 		versionField(latest, latestErr),
+		{label: "S3 region", value: install.DefaultRegion, hint: "the region S3 clients sign with (garage.toml s3_region); us-east-1 suits most clients"},
 	}
 }
 
@@ -418,6 +470,7 @@ func (m Model) settings() install.Settings {
 		Workdir:       strings.TrimSpace(m.settingsFields[1].value),
 		CapacityGB:    gb,
 		GarageVersion: strings.TrimSpace(m.settingsFields[3].value),
+		Region:        strings.TrimSpace(m.settingsFields[4].value),
 	}
 }
 
@@ -436,6 +489,9 @@ func (m Model) validateSettings() (install.Settings, *install.State, error) {
 	}
 	if s.Workdir == "" {
 		return s, nil, errors.New("enter a workdir")
+	}
+	if err := install.ValidateRegion(s.Region); err != nil {
+		return s, nil, err
 	}
 	p, err := config.ClusterPath(s.ClusterName)
 	if err != nil {
@@ -516,6 +572,8 @@ func (m Model) Body(width int) string {
 	switch m.phase {
 	case phaseUser:
 		body = m.viewUser()
+	case phaseReady:
+		body = m.viewReady()
 	case phaseType:
 		body = m.viewType()
 	case phaseSettings:
@@ -532,6 +590,9 @@ func (m Model) Body(width int) string {
 	if m.busy != "" && m.phase != phaseInstall {
 		body += "\n\n" + style.Active.Render("⋯ "+m.busy)
 	}
+	if m.note != "" {
+		body += "\n\n" + style.OK.Render(m.note)
+	}
 	if m.err != "" {
 		body += "\n\n" + style.Err.Render(m.err)
 	}
@@ -543,7 +604,11 @@ func (m Model) Hint() string { return m.footerHint() }
 
 func (m Model) footerHint() string {
 	switch m.phase {
-	case phaseUser, phaseSettings:
+	case phaseUser:
+		return "[tab/↑↓] field  [←→] node OS  [ctrl+s] save the checklist  [enter] connect  [esc] back"
+	case phaseReady:
+		return "[enter] continue  [r] check again  [ctrl+s] save the checklist  [esc] back"
+	case phaseSettings:
 		return "[tab/↑↓] field  [enter] next  [esc] back"
 	case phaseType:
 		return "[1] single node  [enter] next  [esc] back"
@@ -561,33 +626,168 @@ func (m Model) footerHint() string {
 	}
 }
 
-const userSetupHelp = `Before installing, create a dedicated service user on the node (once, as an admin):
-
-  sudo adduser --disabled-password --gecos "Garage service" garage
-  sudo install -d -m 700 -o garage -g garage /home/garage/.ssh
-  sudo install -m 600 -o garage -g garage <your-key>.pub /home/garage/.ssh/authorized_keys
-  sudo usermod -aG docker garage
-
-Docker must already be installed. Full instructions: PHASE_3_GARAGE_INSTALLER.md §4.`
+// setupParams are the values the checklist is filled in with.
+func (m Model) setupParams() nodesetup.Params {
+	return nodesetup.Params{
+		OS:      m.nodeOS,
+		Host:    strings.TrimSpace(m.userFields[0].value),
+		User:    strings.TrimSpace(m.userFields[1].value),
+		KeyPath: nodesetup.FindPublicKey(),
+	}
+}
 
 func (m Model) viewUser() string {
-	return style.Title.Render("1 · Node and service user") + "\n\n" +
-		style.Dim.Render(userSetupHelp) + "\n\n" + renderFields("", m.userFields, m.focus)
+	var b strings.Builder
+	b.WriteString(style.Title.Render("1 · Node and service user") + "\n\n")
+	b.WriteString(renderUserFields(m))
+	steps := nodesetup.Steps(m.setupParams())
+	b.WriteString("\n" + style.Title.Render("Preparing a "+m.nodeOS.Label()+" node, one time, by an admin:") + "\n")
+	for _, s := range steps {
+		opt := ""
+		if s.Optional {
+			opt = style.Dim.Render("  (optional)")
+		}
+		b.WriteString(fmt.Sprintf("  %d. %s%s\n", s.N, s.Title, opt))
+	}
+	b.WriteString("\n" + style.Dim.Render("[ctrl+s] saves the full commands, with this host, user and your workstation's key filled in,\nto ~/.garage-installer/. garage-tui never runs them and never uses sudo.\nAlready done? Press enter: the next screen checks the node."))
+	return b.String()
+}
+
+func renderUserFields(m Model) string {
+	var b strings.Builder
+	for i, f := range m.userFields {
+		cursor, val := "  ", f.value
+		if i == m.focus {
+			cursor, val = "▸ ", val+"_"
+		}
+		label := fmt.Sprintf("%-16s", f.label)
+		if i == m.focus {
+			b.WriteString(style.Title.Render(cursor+label) + " " + val + "\n")
+		} else {
+			b.WriteString(cursor + label + " " + val + "\n")
+		}
+		b.WriteString(style.Dim.Render("                   "+f.hint) + "\n")
+	}
+	cursor, label := "  ", fmt.Sprintf("%-16s", "Node OS")
+	val := m.nodeOS.Label()
+	if m.focus == 2 {
+		cursor, val = "▸ ", "◂ "+val+" ▸"
+		b.WriteString(style.Title.Render(cursor+label) + " " + val + "\n")
+	} else {
+		b.WriteString(cursor + label + " " + val + "\n")
+	}
+	b.WriteString(style.Dim.Render("                   which checklist to show; the node's real OS is detected after login") + "\n")
+	return b.String()
+}
+
+// saveGuide writes the filled-in checklist under ~/.garage-installer/ (no
+// secrets in it: the public key is named, not included).
+func (m Model) saveGuide() Model {
+	p := m.setupParams()
+	if p.Host == "" {
+		m.err = "enter the SSH host first, so the commands can use it"
+		return m
+	}
+	base, err := config.BaseDir()
+	if err != nil {
+		m.err = err.Error()
+		return m
+	}
+	name := nonName.ReplaceAllString(strings.ToLower(p.Host), "-")
+	path := filepath.Join(base, "node-setup-"+name+"-"+string(p.OS)+".md")
+	if err := os.MkdirAll(base, 0o700); err == nil {
+		err = os.WriteFile(path, []byte(nodesetup.Guide(p)), 0o644)
+	}
+	if err != nil {
+		m.err = "couldn't save the checklist: " + err.Error()
+		return m
+	}
+	m.err, m.note = "", "Saved "+path
+	return m
+}
+
+// readinessChecks keeps the pre-install checks that a setup step verifies.
+// The rest (ports, disk, image, an existing container) depend on settings
+// that aren't chosen yet and run later.
+func readinessChecks(all []install.Check) []install.Check {
+	ubuntu := nodesetup.Steps(nodesetup.Params{OS: nodesetup.Ubuntu})
+	mac := nodesetup.Steps(nodesetup.Params{OS: nodesetup.MacOS})
+	var out []install.Check
+	for _, c := range all {
+		if nodesetup.StepFor(ubuntu, c.Name) != 0 || nodesetup.StepFor(mac, c.Name) != 0 {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// startReady runs the readiness checks as soon as the SSH login works.
+func (m Model) startReady() (tea.Model, tea.Cmd) {
+	m.phase, m.checks, m.facts, m.note = phaseReady, nil, nil, ""
+	m.busy = "Checking the node …"
+	return m, m.readinessCmd()
+}
+
+func (m Model) readinessCmd() tea.Cmd {
+	version := m.latest
+	if version == "" {
+		version = install.FallbackGarageVersion
+	}
+	s := install.Settings{
+		Host: strings.TrimSpace(m.userFields[0].value), SSHUser: strings.TrimSpace(m.userFields[1].value),
+		Workdir: "~/garage", CapacityGB: 1, GarageVersion: version, Region: install.DefaultRegion,
+	}
+	return preflightCmd(context.Background(), m.client, s, false)
+}
+
+// viewReady shows each check and, for a failed one, the step of the
+// checklist that fixes it, in the node's real OS (not the one picked on the
+// first screen, which was only a guess).
+func (m Model) viewReady() string {
+	var b strings.Builder
+	b.WriteString(style.Title.Render("2 · Is the node ready?") + "\n\n")
+	nodeOS := m.nodeOS
+	if m.facts != nil && m.facts.Platform.OS == "darwin" {
+		nodeOS = nodesetup.MacOS
+	} else if m.facts != nil && m.facts.Platform.OS == "linux" {
+		nodeOS = nodesetup.Ubuntu
+	}
+	steps := nodesetup.Steps(nodesetup.Params{OS: nodeOS})
+	for _, c := range m.checks {
+		b.WriteString(fmt.Sprintf("%s  %-20s %s\n", statusStyle(c.Status).Render(fmt.Sprintf("%-4s", c.Status)), c.Name, c.Detail))
+		if c.Status == install.Fail || c.Status == install.Warn {
+			if n := nodesetup.StepFor(steps, c.Name); n > 0 {
+				b.WriteString(style.Dim.Render(fmt.Sprintf("      → step %d: %s", n, steps[n-1].Title)) + "\n")
+			}
+			if c.Fix != "" {
+				b.WriteString(style.Dim.Render("      → "+c.Fix) + "\n")
+			}
+		}
+	}
+	switch {
+	case len(m.checks) == 0:
+	case install.Blocking(m.checks):
+		b.WriteString("\n" + style.Dim.Render("Do the steps above (ctrl+s saves the checklist for "+nodeOS.Label()+" with your host and user filled in), then press r."))
+	default:
+		b.WriteString("\n" + style.OK.Render("The node is ready."))
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 func (m Model) viewType() string {
 	var b strings.Builder
-	b.WriteString(style.Title.Render("2 · Deployment type") + "\n\n")
-	b.WriteString(style.OK.Render("▸ [1] Single node") + "   replication factor 1. Development only: a failed disk loses data.\n")
-	b.WriteString(style.Dim.Render("  [2] Two nodes     (Stage C) reads survive a node going down, writes don't") + "\n")
-	b.WriteString(style.Dim.Render("  [3] Three nodes   (Stage D) survives one node going down"))
+	b.WriteString(style.Title.Render("3 · Deployment type") + "\n\n")
+	b.WriteString(style.OK.Render("▸ [1] Single node") + "   one copy of the data. Reads and writes stop while the node is down;\n")
+	b.WriteString(style.Dim.Render("                       the data stays on its disk and is there when the node returns.") + "\n")
+	b.WriteString(style.Dim.Render("  [2] Two nodes     (Stage C) every object on both disks. With one node down, reads continue and writes stop.") + "\n")
+	b.WriteString(style.Dim.Render("  [3] Three nodes   (Stage D) with one node down, reads and writes both continue."))
 	return b.String()
 }
 
 func renderFields(title string, fields []field, focus int) string {
 	var b strings.Builder
 	if title != "" {
-		b.WriteString(style.Title.Render("3 · "+title) + "\n\n")
+		b.WriteString(style.Title.Render("4 · "+title) + "\n\n")
 	}
 	for i, f := range fields {
 		cursor := "  "
@@ -620,7 +820,7 @@ func statusStyle(s install.Status) lipgloss.Style {
 
 func (m Model) viewPreflight() string {
 	var b strings.Builder
-	title := "4 · Pre-install checks"
+	title := "5 · Pre-install checks"
 	if m.resume != nil {
 		title += " (resuming an unfinished install)"
 	}
@@ -643,7 +843,7 @@ func (m Model) viewConfirm() string {
 		s = m.resume.Settings
 	}
 	f := m.facts
-	return style.Title.Render("5 · Ready to install") + "\n\n" +
+	return style.Title.Render("6 · Ready to install") + "\n\n" +
 		fmt.Sprintf("  Cluster        %s (single node, replication factor 1)\n", s.ClusterName) +
 		fmt.Sprintf("  Node           %s@%s  (%s/%s, Docker %s, %s)\n", s.SSHUser, s.Host, f.Platform.OS, f.Platform.Arch, f.Docker.ServerVersion, f.DockerKind) +
 		fmt.Sprintf("  Workdir        %s\n", f.Workdir) +
@@ -660,7 +860,7 @@ func (m Model) viewConfirm() string {
 // what people need to read).
 func (m Model) viewInstall(width int) string {
 	var b strings.Builder
-	b.WriteString(style.Title.Render("6 · Installing") + "\n\n")
+	b.WriteString(style.Title.Render("7 · Installing") + "\n\n")
 	for _, l := range m.log {
 		b.WriteString(style.Dim.Render("  "+l) + "\n")
 	}
@@ -718,7 +918,7 @@ func (m Model) viewDone(width int) string {
 	s := st.Settings
 	return style.OK.Render("✓ Garage is installed and healthy") + "\n\n" +
 		m.viewInstall(width) + "\n\n" +
-		fmt.Sprintf("  S3 endpoint    %s   (region: garage)\n", style.Link.Render(fmt.Sprintf("http://%s:%d", s.Host, install.Ports.S3))) +
+		fmt.Sprintf("  S3 endpoint    %s   (region: %s)\n", style.Link.Render(fmt.Sprintf("http://%s:%d", s.Host, install.Ports.S3)), s.S3Region()) +
 		fmt.Sprintf("  Admin API      %s\n", style.Link.Render(fmt.Sprintf("http://%s:%d", s.Host, install.Ports.Admin))) +
 		fmt.Sprintf("  Config file    %s\n", st.ClusterFile) +
 		fmt.Sprintf("  Admin token    %s\n", st.Secrets.AdminToken) +

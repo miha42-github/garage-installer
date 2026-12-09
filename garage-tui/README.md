@@ -40,6 +40,7 @@ content pane.
   - on macOS, that Colima can write the work directory, and whether Colima starts at boot.
 - **Versions:** Garage defaults to the **latest** `dxflrs/garage` release; `--version` pins one.
 - **Capacity:** set it with `--capacity` (in GiB).
+- **S3 region:** `us-east-1` by default, the AWS default that many S3 clients assume and some can't change. Set another with `--region` (or the S3 region field in the TUI). It is written to `garage.toml` as `s3_region` and saved in the cluster file. Clusters installed before this option, and the Deno wizard's, use `garage`. Every node of a cluster shares one region.
 - **Container hostname:** the compose file sets `hostname:`, so Garage reports the node's name and not the container ID.
 - **Resume:** the install writes a checkpoint after each step. Run it again to pick up where it stopped.
 - **Your existing config:** the wizard's `config.json` is never modified. Each cluster gets its own file under `~/.garage-installer/clusters/`.
@@ -84,8 +85,11 @@ type the exact name.
 - The cluster file is archived (renamed with an `.uninstalled-<time>` suffix), not deleted.
 - The `garage` user, and on macOS its Colima, are left in place.
 - It only works on clusters that garage-tui installed. The `legacy` wizard cluster can't be uninstalled here.
+- `garage-tui uninstall --silent` does the same without the TUI (see Commands).
 
 ## Preparing a node (one time, as an admin)
+
+The Install screen's first page shows this checklist for Ubuntu or macOS (choose with `←`/`→` on the Node OS row), with your host, user and workstation key filled in. `ctrl+s` saves it to `~/.garage-installer/`, and `garage-tui node-setup` prints it without the TUI. After you connect, the next screen checks the node and points each failed check at the step that fixes it.
 
 garage-tui connects as an unprivileged `garage` user, so that user has to
 exist first. The full steps are in
@@ -135,7 +139,20 @@ garage-tui install
 
 garage-tui install --silent --host HOST [--user garage] [--cluster NAME]
                    [--workdir ~/garage] [--capacity 100] [--version latest]
+                   [--region us-east-1]
     Install a single node without the TUI. Run the same command again to resume.
+
+garage-tui uninstall --silent --cluster NAME [--delete-data --confirm NAME]
+    Stop and remove a cluster garage-tui installed, without the TUI. The data
+    is kept unless you pass both --delete-data and --confirm NAME (the cluster
+    name again). The cluster file is archived. Run it again after a failure to
+    finish; after success it says the cluster is already uninstalled. Exit
+    codes: 0 done, 1 failed, 2 refused (bad flags).
+
+garage-tui node-setup --os ubuntu|macos --host HOST [--user garage] [--key FILE]
+    Print the one-time checklist for preparing a node (the service user, your
+    workstation's SSH key, Docker or Colima) with the host, user and key
+    filled in. Nothing is run. The Install screen shows the same steps.
 
 garage-tui monitor --json [-cluster NAME | -config FILE] [-i 2s] [-n 0]
     Print one JSON object per poll (metrics, rates, health). -n 0 runs

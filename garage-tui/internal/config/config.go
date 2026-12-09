@@ -51,8 +51,21 @@ type Cluster struct {
 	MetaDir           string `json:"metaDir,omitempty"`
 	Workdir           string `json:"workdir,omitempty"`
 	GarageVersion     string `json:"garageVersion,omitempty"`
+	Region            string `json:"s3Region,omitempty"`
 	ReplicationFactor int    `json:"replicationFactor,omitempty"`
 	Ports             Ports  `json:"ports"`
+}
+
+// LegacyRegion is the S3 region of clusters whose file records none: the
+// Deno wizard's and garage-tui's before --region existed.
+const LegacyRegion = "garage"
+
+// S3Region is the region S3 clients must sign with.
+func (c Cluster) S3Region() string {
+	if c.Region == "" {
+		return LegacyRegion
+	}
+	return c.Region
 }
 
 // GarageClusterFile mirrors configLoader.ts's GarageClusterFile interface.

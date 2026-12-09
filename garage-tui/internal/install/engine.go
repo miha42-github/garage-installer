@@ -124,7 +124,7 @@ func (e *Engine) writeFiles(ctx context.Context) error {
 		sshexec.ShellQuote(w), sshexec.ShellQuote(path.Join(w, "data")), sshexec.ShellQuote(path.Join(w, "meta")))); err != nil {
 		return err
 	}
-	toml := GarageToml(TomlInput{ReplicationFactor: 1, RPCPublicAddr: e.State.RPCPublicAddr, Secrets: e.State.Secrets})
+	toml := GarageToml(TomlInput{ReplicationFactor: 1, RPCPublicAddr: e.State.RPCPublicAddr, Secrets: e.State.Secrets, Region: e.State.Settings.S3Region()})
 	if err := e.writeFile(ctx, path.Join(w, "garage.toml"), toml); err != nil {
 		return err
 	}
@@ -233,7 +233,7 @@ func (e *Engine) health(ctx context.Context) error {
 // through SSH to the node's 127.0.0.1:3900, and always deletes the key
 // and bucket afterwards. fn must delete the objects it writes (a bucket
 // with objects in it can't be deleted); cleanup reports anything left.
-func WithScratchBucket(ctx context.Context, conn Conn, g *garage.Client, logf func(string, ...any), fn func(s3 *minio.Client, bucket string) error) (err error) {
+func WithScratchBucket(ctx context.Context, conn Conn, g *garage.Client, region string, logf func(string, ...any), fn func(s3 *minio.Client, bucket string) error) (err error) {
 	name := fmt.Sprintf("garage-tui-selftest-%d", time.Now().Unix())
 	bucket, err := g.CreateBucket(ctx, name)
 	if err != nil {
@@ -278,7 +278,7 @@ func WithScratchBucket(ctx context.Context, conn Conn, g *garage.Client, logf fu
 	}
 	s3, err := minio.New(fmt.Sprintf("127.0.0.1:%d", Ports.S3), &minio.Options{
 		Creds:        credentials.NewStaticV4(key.AccessKeyID, key.SecretAccessKey, ""),
-		Region:       "garage",
+		Region:       region,
 		BucketLookup: minio.BucketLookupPath,
 		Transport:    tr,
 	})
@@ -290,7 +290,7 @@ func WithScratchBucket(ctx context.Context, conn Conn, g *garage.Client, logf fu
 
 // smoke round-trips one object through a scratch bucket.
 func (e *Engine) smoke(ctx context.Context) error {
-	return WithScratchBucket(ctx, e.Conn, e.Garage, e.logf, func(s3 *minio.Client, name string) (err error) {
+	return WithScratchBucket(ctx, e.Conn, e.Garage, e.State.Settings.S3Region(), e.logf, func(s3 *minio.Client, name string) (err error) {
 		putDone := false
 		defer func() {
 			if putDone {
@@ -345,7 +345,7 @@ func (e *Engine) ClusterFile() *config.GarageClusterFile {
 		Cluster: config.Cluster{
 			RPCSecret: e.State.Secrets.RPCSecret, AdminToken: e.State.Secrets.AdminToken, MetricsToken: e.State.Secrets.MetricsToken,
 			CapacityPerNode: fmt.Sprintf("%dG", s.CapacityGB), DataDir: path.Join(f.Workdir, "data"), MetaDir: path.Join(f.Workdir, "meta"),
-			Workdir: f.Workdir, GarageVersion: s.GarageVersion, ReplicationFactor: 1,
+			Workdir: f.Workdir, GarageVersion: s.GarageVersion, Region: s.S3Region(), ReplicationFactor: 1,
 			Ports: config.Ports{S3API: Ports.S3, RPC: Ports.RPC, S3Web: Ports.Web, Admin: Ports.Admin},
 		},
 		InstalledAt: time.Now().UTC().Format(time.RFC3339),
