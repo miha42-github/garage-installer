@@ -89,6 +89,8 @@ type the exact name.
 
 ## Preparing a node (one time, as an admin)
 
+The Install screen's first page shows this checklist for Ubuntu or macOS (choose with `←`/`→` on the Node OS row), with your host, user and workstation key filled in. `ctrl+s` saves it to `~/.garage-installer/`, and `garage-tui node-setup` prints it without the TUI. After you connect, the next screen checks the node and points each failed check at the step that fixes it.
+
 garage-tui connects as an unprivileged `garage` user, so that user has to
 exist first. The full steps are in
 [`PHASE_3_GARAGE_INSTALLER.md`](../PHASE_3_GARAGE_INSTALLER.md) §4. In
@@ -146,6 +148,11 @@ garage-tui uninstall --silent --cluster NAME [--delete-data --confirm NAME]
     name again). The cluster file is archived. Run it again after a failure to
     finish; after success it says the cluster is already uninstalled. Exit
     codes: 0 done, 1 failed, 2 refused (bad flags).
+
+garage-tui node-setup --os ubuntu|macos --host HOST [--user garage] [--key FILE]
+    Print the one-time checklist for preparing a node (the service user, your
+    workstation's SSH key, Docker or Colima) with the host, user and key
+    filled in. Nothing is run. The Install screen shows the same steps.
 
 garage-tui monitor --json [-cluster NAME | -config FILE] [-i 2s] [-n 0]
     Print one JSON object per poll (metrics, rates, health). -n 0 runs

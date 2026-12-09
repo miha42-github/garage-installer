@@ -17,6 +17,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"garage-tui/internal/install"
+	"garage-tui/internal/nodesetup"
 	"garage-tui/internal/tui/shell"
 )
 
@@ -27,6 +28,8 @@ func main() {
 			os.Exit(runInstall(os.Args[2:]))
 		case "uninstall":
 			os.Exit(runUninstall(os.Args[2:]))
+		case "node-setup":
+			os.Exit(runNodeSetup(os.Args[2:]))
 		case "monitor":
 			os.Exit(runMonitor(os.Args[2:]))
 		}
@@ -66,6 +69,11 @@ func usage() {
       Run it again after a failure to finish. Exit codes: 0 done, 1 failed,
       2 refused (bad flags).
 
+  garage-tui node-setup --os ubuntu|macos --host HOST [--user garage] [--key FILE]
+      Print the one-time checklist for preparing a node (the service user,
+      your workstation's SSH key, Docker or Colima), with the host, user and
+      key filled in. Nothing is run. The Install screen shows the same steps.
+
   garage-tui monitor --json [-cluster NAME | -config FILE] [-i 2s] [-n 0]
       Print one JSON object per poll (metrics, rates, health) without the TUI.
       -n 0 runs until Ctrl+C. The first poll has no rates yet (null). Status
@@ -83,6 +91,28 @@ func runShell(opts shell.Options) int {
 		fmt.Fprintln(os.Stderr, "garage-tui:", err)
 		return 1
 	}
+	return 0
+}
+
+func runNodeSetup(args []string) int {
+	fs := flag.NewFlagSet("node-setup", flag.ContinueOnError)
+	fs.Usage = usage
+	osName := fs.String("os", "", "node OS: ubuntu or macos")
+	host := fs.String("host", "", "SSH host or ~/.ssh/config alias of the node")
+	user := fs.String("user", "garage", "unprivileged service user to create on the node")
+	key := fs.String("key", "", "your workstation's public key file (default: the first of id_ed25519, id_ecdsa, id_rsa)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	nodeOS, ok := nodesetup.ParseOS(*osName)
+	if !ok {
+		fmt.Fprintln(os.Stderr, "garage-tui node-setup: --os must be ubuntu or macos")
+		return 2
+	}
+	if *key == "" {
+		*key = nodesetup.FindPublicKey()
+	}
+	fmt.Print(nodesetup.Guide(nodesetup.Params{OS: nodeOS, Host: *host, User: *user, KeyPath: *key}))
 	return 0
 }
 
