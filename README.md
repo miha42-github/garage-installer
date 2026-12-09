@@ -24,6 +24,7 @@ are next. Full docs: [`garage-tui/README.md`](garage-tui/README.md).
 | Node OS | Ubuntu Linux (Docker), macOS (Colima) | Ubuntu 20.04+ / Debian 11+ (Docker) |
 | Runs as | An unprivileged `garage` service user | Your SSH user (in the `docker` group) |
 | Garage version | Latest release by default | `v2.1.0` by default (configurable) |
+| S3 region | `us-east-1` by default (`--region`) | `garage` |
 | Monitoring | Health, Prometheus metrics, host stats, S3 activity, events | Health report |
 | Buckets and keys | Create, delete, grant, revoke, guided bucket user | Interactive bucket/key admin |
 | Binaries | [v0.2.0](https://github.com/miha42-github/garage-installer/releases/tag/v0.2.0) and later | [v0.1.2](https://github.com/miha42-github/garage-installer/releases/tag/v0.1.2) (last release) |
@@ -83,7 +84,7 @@ firewall rules.
 ```bash
 aws configure set aws_access_key_id YOUR_ACCESS_KEY
 aws configure set aws_secret_access_key YOUR_SECRET_KEY
-aws configure set default.region garage
+aws configure set default.region us-east-1   # "garage" for wizard clusters and older garage-tui installs
 aws configure set default.s3.addressing_style path
 
 aws s3 mb s3://my-bucket --endpoint-url http://NODE_IP:3900

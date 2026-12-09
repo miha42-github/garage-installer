@@ -199,3 +199,14 @@ func TestLoad_LegacyShapeStillLoads(t *testing.T) {
 		t.Errorf("new fields should be empty for a legacy file: %+v", cfg)
 	}
 }
+
+// Cluster files without s3Region (the Deno wizard's, and garage-tui's
+// before --region) were all installed with region "garage".
+func TestClusterS3Region(t *testing.T) {
+	if got := (Cluster{}).S3Region(); got != "garage" {
+		t.Errorf("no region recorded: got %q, want garage", got)
+	}
+	if got := (Cluster{Region: "us-east-1"}).S3Region(); got != "us-east-1" {
+		t.Errorf("got %q, want us-east-1", got)
+	}
+}

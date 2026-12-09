@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 
+	"garage-tui/internal/config"
 	"garage-tui/internal/sshexec"
 )
 
@@ -33,6 +35,33 @@ type Settings struct {
 	Workdir       string // absolute, or relative to the service user's $HOME
 	CapacityGB    int
 	GarageVersion string
+	// Region is garage.toml's s3_region, which S3 clients sign with.
+	// Empty only in install state saved before it existed; see S3Region.
+	Region string
+}
+
+// DefaultRegion is the S3 region new installs use: the AWS default, which
+// many S3 clients assume and some can't change.
+const DefaultRegion = "us-east-1"
+
+// S3Region is the region to write and sign with. An unfinished install
+// saved before Region existed resumes with the region it started with.
+func (s Settings) S3Region() string {
+	if s.Region == "" {
+		return config.LegacyRegion
+	}
+	return s.Region
+}
+
+var regionRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// ValidateRegion accepts AWS-style region names (lowercase letters,
+// digits and hyphens). It also keeps the value safe to put in garage.toml.
+func ValidateRegion(r string) error {
+	if !regionRE.MatchString(r) {
+		return fmt.Errorf("region %q: use lowercase letters, digits and hyphens, such as us-east-1", r)
+	}
+	return nil
 }
 
 // Facts are what the checks found on the node. The install uses them

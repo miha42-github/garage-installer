@@ -406,6 +406,7 @@ func defaultSettings(host, latest, latestErr string) []field {
 		{label: "Workdir", value: "~/garage", hint: "on the node, inside the service user's home: compose, garage.toml, data, meta"},
 		{label: "Capacity (GiB)", value: "100", hint: "storage capacity assigned to this node in the layout"},
 		versionField(latest, latestErr),
+		{label: "S3 region", value: install.DefaultRegion, hint: "the region S3 clients sign with (garage.toml s3_region); us-east-1 suits most clients"},
 	}
 }
 
@@ -418,6 +419,7 @@ func (m Model) settings() install.Settings {
 		Workdir:       strings.TrimSpace(m.settingsFields[1].value),
 		CapacityGB:    gb,
 		GarageVersion: strings.TrimSpace(m.settingsFields[3].value),
+		Region:        strings.TrimSpace(m.settingsFields[4].value),
 	}
 }
 
@@ -436,6 +438,9 @@ func (m Model) validateSettings() (install.Settings, *install.State, error) {
 	}
 	if s.Workdir == "" {
 		return s, nil, errors.New("enter a workdir")
+	}
+	if err := install.ValidateRegion(s.Region); err != nil {
+		return s, nil, err
 	}
 	p, err := config.ClusterPath(s.ClusterName)
 	if err != nil {
@@ -718,7 +723,7 @@ func (m Model) viewDone(width int) string {
 	s := st.Settings
 	return style.OK.Render("✓ Garage is installed and healthy") + "\n\n" +
 		m.viewInstall(width) + "\n\n" +
-		fmt.Sprintf("  S3 endpoint    %s   (region: garage)\n", style.Link.Render(fmt.Sprintf("http://%s:%d", s.Host, install.Ports.S3))) +
+		fmt.Sprintf("  S3 endpoint    %s   (region: %s)\n", style.Link.Render(fmt.Sprintf("http://%s:%d", s.Host, install.Ports.S3)), s.S3Region()) +
 		fmt.Sprintf("  Admin API      %s\n", style.Link.Render(fmt.Sprintf("http://%s:%d", s.Host, install.Ports.Admin))) +
 		fmt.Sprintf("  Config file    %s\n", st.ClusterFile) +
 		fmt.Sprintf("  Admin token    %s\n", st.Secrets.AdminToken) +

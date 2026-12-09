@@ -40,6 +40,7 @@ content pane.
   - on macOS, that Colima can write the work directory, and whether Colima starts at boot.
 - **Versions:** Garage defaults to the **latest** `dxflrs/garage` release; `--version` pins one.
 - **Capacity:** set it with `--capacity` (in GiB).
+- **S3 region:** `us-east-1` by default, the AWS default that many S3 clients assume and some can't change. Set another with `--region` (or the S3 region field in the TUI). It is written to `garage.toml` as `s3_region` and saved in the cluster file. Clusters installed before this option, and the Deno wizard's, use `garage`. Every node of a cluster shares one region.
 - **Container hostname:** the compose file sets `hostname:`, so Garage reports the node's name and not the container ID.
 - **Resume:** the install writes a checkpoint after each step. Run it again to pick up where it stopped.
 - **Your existing config:** the wizard's `config.json` is never modified. Each cluster gets its own file under `~/.garage-installer/clusters/`.
@@ -135,6 +136,7 @@ garage-tui install
 
 garage-tui install --silent --host HOST [--user garage] [--cluster NAME]
                    [--workdir ~/garage] [--capacity 100] [--version latest]
+                   [--region us-east-1]
     Install a single node without the TUI. Run the same command again to resume.
 
 garage-tui monitor --json [-cluster NAME | -config FILE] [-i 2s] [-n 0]

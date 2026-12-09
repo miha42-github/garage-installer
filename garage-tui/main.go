@@ -53,6 +53,7 @@ func usage() {
 
   garage-tui install --silent --host HOST [--user garage] [--cluster NAME]
                      [--workdir ~/garage] [--capacity 100] [--version latest]
+                     [--region us-east-1]
       Install a single node without the TUI. Re-run the same command to resume.
 
   garage-tui monitor --json [-cluster NAME | -config FILE] [-i 2s] [-n 0]
@@ -85,6 +86,7 @@ func runInstall(args []string) int {
 	workdir := fs.String("workdir", "~/garage", "workdir on the node, inside the user's home")
 	capacity := fs.Int("capacity", 100, "capacity in GiB")
 	version := fs.String("version", "latest", "Garage version tag, or latest")
+	region := fs.String("region", install.DefaultRegion, "S3 region clients sign with (garage.toml s3_region)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -96,7 +98,7 @@ func runInstall(args []string) int {
 	defer stop()
 	err := install.RunSilent(ctx, install.Settings{
 		ClusterName: *cluster, Host: *host, SSHUser: *user, Workdir: *workdir,
-		CapacityGB: *capacity, GarageVersion: *version,
+		CapacityGB: *capacity, GarageVersion: *version, Region: *region,
 	}, os.Stdout)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "garage-tui install:", err)

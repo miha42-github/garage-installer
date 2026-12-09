@@ -12,7 +12,7 @@ rpc_secret = "1111111111111111111111111111111111111111111111111111111111111111"
 bootstrap_peers = []
 
 [s3_api]
-s3_region = "garage"
+s3_region = "us-east-1"
 api_bind_addr = "[::]:3900"
 root_domain = ".s3.garage"
 
