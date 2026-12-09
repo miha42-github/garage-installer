@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -24,6 +25,8 @@ func main() {
 		switch os.Args[1] {
 		case "install":
 			os.Exit(runInstall(os.Args[2:]))
+		case "uninstall":
+			os.Exit(runUninstall(os.Args[2:]))
 		case "monitor":
 			os.Exit(runMonitor(os.Args[2:]))
 		}
@@ -56,6 +59,13 @@ func usage() {
                      [--region us-east-1]
       Install a single node without the TUI. Re-run the same command to resume.
 
+  garage-tui uninstall --silent --cluster NAME [--delete-data --confirm NAME]
+      Stop and remove a cluster installed by garage-tui, without the TUI. The
+      data is kept unless you pass both --delete-data and --confirm NAME (the
+      cluster name, typed again). The cluster file is archived, not deleted.
+      Run it again after a failure to finish. Exit codes: 0 done, 1 failed,
+      2 refused (bad flags).
+
   garage-tui monitor --json [-cluster NAME | -config FILE] [-i 2s] [-n 0]
       Print one JSON object per poll (metrics, rates, health) without the TUI.
       -n 0 runs until Ctrl+C. The first poll has no rates yet (null). Status
@@ -74,6 +84,36 @@ func runShell(opts shell.Options) int {
 		return 1
 	}
 	return 0
+}
+
+func runUninstall(args []string) int {
+	fs := flag.NewFlagSet("uninstall", flag.ContinueOnError)
+	fs.Usage = usage
+	silent := fs.Bool("silent", false, "uninstall without the TUI")
+	cluster := fs.String("cluster", "", "cluster name (~/.garage-installer/clusters/NAME.json)")
+	deleteData := fs.Bool("delete-data", false, "also delete the node's data (needs --confirm)")
+	confirm := fs.String("confirm", "", "the cluster name again, to confirm --delete-data")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if !*silent {
+		fmt.Fprintln(os.Stderr, "garage-tui uninstall: add --silent, or use the Uninstall section of the TUI (run garage-tui with no arguments)")
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	err := install.RunSilentUninstall(ctx, install.UninstallOptions{Cluster: *cluster, DeleteData: *deleteData, Confirm: *confirm}, os.Stdout)
+	var usageErr install.UsageError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &usageErr):
+		fmt.Fprintln(os.Stderr, "garage-tui uninstall:", err)
+		return 2
+	default:
+		fmt.Fprintln(os.Stderr, "garage-tui uninstall:", err)
+		return 1
+	}
 }
 
 func runInstall(args []string) int {

@@ -194,6 +194,24 @@ garage-tui doesn't install Docker or Colima (§2), but it shows these steps, one
 
 Sizing on macOS: keep the `garage` user's Colima small, because the Mac may already run a large VM for other work.
 
+### 4.5 The install-instructions UX (gate for Stage C, milestone C0e)
+
+What the Install screen does today falls short, and it matters most on macOS:
+- It shows **Ubuntu commands only** (`adduser`, `usermod -aG docker`), before it knows which node you mean. There is nothing for macOS: no `sysadminctl`, Remote Login, Colima, Homebrew PATH or compose.
+- The commands have a **`<your-key>.pub` placeholder** and never use the host or user you type. On macOS the right key is the workstation's, not the node's (this tripped up the mac-node-1 setup).
+- **It says nothing about Docker beyond "must already be installed".**
+- **Checks only run after you've filled in four screens,** so a missing prerequisite is found late.
+- The deployment-type screen still says "Development only: a failed disk loses data" (D5 replaces that).
+
+**Design to build in C0e** (to be confirmed with you before coding):
+1. **Pick the node's OS first** (Ubuntu or macOS, one key), then show **one numbered checklist for that OS**, in the order of §4.1/§4.2/§4.4: user, key, Docker or Colima, compose, boot, firewall.
+2. **Fill everything in.** The host and service user you entered appear in the commands. The tool finds the workstation's public key (`~/.ssh/*.pub`, preferring ed25519) and shows the real `scp`/`ssh -t` commands for it, so nothing is left to translate.
+3. **Run the checks as soon as the host and user are entered,** before the settings screens. Each checklist item turns pass or fail as the §6.1 checks run, and the first failure shows the exact fix for that OS. The checks that exist already (user, no admin rights, Docker CLI and socket, compose, Colima mounts, boot) are reused, not rewritten.
+4. **Copy-ready output.** A key saves the filled-in checklist as a script file, `~/.garage-installer/node-setup-<host>.sh`, for the admin to read and run on the node. garage-tui never runs it and never uses sudo. The same text is available without the TUI: `garage-tui node-setup --os macos --host <host> [--user garage]`.
+5. **macOS specifics get their own lines,** each with the reason: Remote Login limited to a group; a non-interactive SSH session lacks Homebrew's PATH; Colima is per user, so the service user needs its own; the `docker` CLI is required for `colima start`; Colima doesn't restart after a reboot without a LaunchDaemon.
+6. **Two nodes** (Stage C): the checklist runs for each node, side by side, with the RPC reachability check between them.
+7. **The wording** of the deployment-type screen uses §13's text.
+
 ---
 
 ## 5. Step 2 — Choose the deployment type
@@ -439,9 +457,10 @@ Each stage ends with a review by you before the next stage starts, the same revi
 
 | # | Milestone | Done when |
 |---|---|---|
-| **C0a** | **Headless uninstall** (§7.1, D8), single node first: `uninstall --silent` with `--delete-data --confirm`. Tests for a refused confirmation, the legacy refusal and idempotence. | Live on `mac-node-1`: uninstall leaves a clean host, a rerun is a no-op, `config.json` unchanged. |
+| **C0a** | **Headless uninstall** (§7.1, D8), single node first. **Implemented 2026-12-09; the live test on a node is still to run.** `uninstall --silent` with `--delete-data --confirm`. Tests for a refused confirmation, the legacy refusal and idempotence. | Live on `mac-node-1`: uninstall leaves a clean host, a rerun is a no-op, `config.json` unchanged. |
 | **C0b** | Region housekeeping (D7). Commit the `--region` work. Backfill `s3Region` in an existing cluster file, after asking you (the file holds secrets). | Existing clusters read as `garage` until backfilled; new installs record the region. |
 | **C0d** | **Configurable ports and container name** (D11, §16.6): `--ports`/`--port-offset` and `--container-name` (default `garage`), used by the compose file, `garage.toml`, every check, the smoke test, uninstall, monitoring and host stats. Defaults unchanged. | Install with an offset (for example +100) on `mac-node-1` beside a default-port install: both run, both show in garage-tui, uninstalling one leaves the other untouched. |
+| **C0e** | **Install-instructions UX** (§4.5): OS-specific checklist with the host, user and key filled in, early checks with per-OS fixes, a saved setup script, `node-setup` without the TUI, D5 wording on the type screen. **Gate:** done and reviewed by you before C0c and C1. | Ubuntu and macOS checklists both work end to end on a fresh node. You follow the macOS one on `mac-node-2` using nothing but the screen. |
 | **C0c** | Set up `mac-node-2` as in B0, now using the §4.4 steps, and check that port 3901 is reachable both ways between the two Macs. Test the boot LaunchDaemon (§4.4 step 5) on one node. | Findings in §12; §4.4 corrected where reality differs. |
 | **C1** | **Two-node install** (§8): shared secret and region, peers, both nodes assigned in one layout change (one zone each), RPC reachability check, per-node S3 smoke test, `deploymentType: dual`, resume after a failure on node 2. The install screen takes two nodes. Includes the D6 fsync settings. | Healthy; smoke test passes through both nodes; `garage-tui -cluster <name>` shows both nodes with host stats, and BUCKETS and KEYS work. |
 | **C2** | **Failure test** (§13.4), run with your approval: stop one node, observe, start it again. | Reads continue and writes fail with one node down, as §13 says. Data intact afterwards. Results recorded in §12, and §5 and §13 corrected if Garage behaves differently. |
@@ -709,7 +728,7 @@ These need answers from the running cluster's version and from Garage's document
 
 ### 16.5 Rehearsal on the mac pair
 
-The mac-node pair stands in for the legacy cluster: install it at an older version (for example v2.1.0, what the wizard installs by default) and run the upgrade to 2.6, restarts and settings changes on it. The third-node step needs a third machine. Options: a third service user with its own Colima on one of the Macs, linux-node (mixed platforms, which §2 rules out for production clusters but is fine for a throwaway rehearsal), or rehearsing only the add-node steps that don't need real hardware. **Decide this before D1.**
+**Decided 2026-12-09: upgrading the two-node mac cluster is the rehearsal for the legacy cluster.** The mac-node pair stands in for it: install it at an older version (for example v2.1.0, what the wizard installs by default) and run the upgrade to 2.6, restarts and settings changes on it. The third-node step needs a third machine. Options: a third service user with its own Colima on one of the Macs, linux-node (mixed platforms, which §2 rules out for production clusters but is fine for a throwaway rehearsal), or rehearsing only the add-node steps that don't need real hardware. **Decide this before D1.**
 
 ### 16.6 Non-standard ports and names (D11, C0d)
 

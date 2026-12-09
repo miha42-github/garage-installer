@@ -85,6 +85,7 @@ type the exact name.
 - The cluster file is archived (renamed with an `.uninstalled-<time>` suffix), not deleted.
 - The `garage` user, and on macOS its Colima, are left in place.
 - It only works on clusters that garage-tui installed. The `legacy` wizard cluster can't be uninstalled here.
+- `garage-tui uninstall --silent` does the same without the TUI (see Commands).
 
 ## Preparing a node (one time, as an admin)
 
@@ -138,6 +139,13 @@ garage-tui install --silent --host HOST [--user garage] [--cluster NAME]
                    [--workdir ~/garage] [--capacity 100] [--version latest]
                    [--region us-east-1]
     Install a single node without the TUI. Run the same command again to resume.
+
+garage-tui uninstall --silent --cluster NAME [--delete-data --confirm NAME]
+    Stop and remove a cluster garage-tui installed, without the TUI. The data
+    is kept unless you pass both --delete-data and --confirm NAME (the cluster
+    name again). The cluster file is archived. Run it again after a failure to
+    finish; after success it says the cluster is already uninstalled. Exit
+    codes: 0 done, 1 failed, 2 refused (bad flags).
 
 garage-tui monitor --json [-cluster NAME | -config FILE] [-i 2s] [-n 0]
     Print one JSON object per poll (metrics, rates, health). -n 0 runs
