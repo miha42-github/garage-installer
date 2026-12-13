@@ -124,7 +124,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyPressMsg:
-		// Dialog capture-first (PHASE_2_GARAGE_INSTALLER.md §4): while a
+		// Dialog capture-first (docs/plans/PHASE_2_GARAGE_INSTALLER.md §4): while a
 		// confirm or secret-reveal dialog is open, it gets every keypress
 		// and normal navigation (tab switching, quit-on-q) is suspended.
 		// Without this, typing a bucket name containing "q" while a
@@ -245,7 +245,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.action == "create" && msg.created != nil {
 			// The secret is shown exactly once, right here — never
 			// logged (summary() below never includes it), never
-			// persisted (PHASE_2_GARAGE_INSTALLER.md §3 point 4).
+			// persisted (docs/plans/PHASE_2_GARAGE_INSTALLER.md §3 point 4).
 			m.openSecret(screens.SecretReveal{
 				KeyName:         msg.created.Name,
 				AccessKeyID:     msg.created.AccessKeyID,
@@ -282,7 +282,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // dialogs. Actually performing the mutation happens later, in
 // bucketMutationResultMsg's onConfirmed callback below — this function
 // only ever opens a dialog, never calls garage.Client directly
-// (PHASE_2_GARAGE_INSTALLER.md §3 point 5).
+// (docs/plans/PHASE_2_GARAGE_INSTALLER.md §3 point 5).
 func (m Model) handleBucketsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "j", "down":
@@ -307,7 +307,7 @@ func (m Model) handleBucketsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		)
 	case "u":
 		// Guided "create object-CRUD user for bucket" flow
-		// (BUCKET_ADMIN.md's original spec, PHASE_2_GARAGE_INSTALLER.md
+		// (BUCKET_ADMIN.md's original spec, docs/plans/PHASE_2_GARAGE_INSTALLER.md
 		// §1/§5 M5): create a new key, grant it read+write — never
 		// owner — on the selected bucket, show the secret once.
 		if len(m.snapshot.Buckets) == 0 {
@@ -406,7 +406,7 @@ func (m Model) createBucketUserCmd(bucketID, bucketAlias, keyName string) tea.Cm
 		if err != nil {
 			return guidedUserResultMsg{bucketAlias: bucketAlias, keyName: keyName, createErr: err}
 		}
-		// Read+write, deliberately never owner — BUCKET_ADMIN.md: "Do
+		// Read+write, deliberately never owner — docs/plans/archive/BUCKET_ADMIN.md: "Do
 		// NOT grant --owner" for this guided flow specifically.
 		grantErr := client.AllowBucketKey(context.Background(), bucketID, created.AccessKeyID, garage.BucketKeyPermission{Read: true, Write: true})
 		return guidedUserResultMsg{bucketAlias: bucketAlias, keyName: keyName, created: created, grantErr: grantErr}
@@ -442,7 +442,7 @@ func (m Model) handleKeysKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		// Grant read+write on a bucket named by alias. Doesn't need a
 		// bucket-picker widget: the bucket is identified by typing its
 		// alias, resolved against the current snapshot in
-		// grantBucketAccessCmd (PHASE_2_GARAGE_INSTALLER.md §5 M5 —
+		// grantBucketAccessCmd (docs/plans/PHASE_2_GARAGE_INSTALLER.md §5 M5 —
 		// deliberately narrower than a full picker UI for this
 		// milestone).
 		if len(m.snapshot.Keys) == 0 {
@@ -602,7 +602,7 @@ func (m Model) handleDialogKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // cluster-wide fields (Status/Health/Buckets/Keys) only get replaced when
 // the new poll actually succeeded — a total-failure poll keeps whatever
 // cluster-wide data was last known good instead of wiping it to nil. This
-// is the concrete mechanism behind PHASE_1_GARAGE_INSTALLER.md §4's "never
+// is the concrete mechanism behind docs/plans/PHASE_1_GARAGE_INSTALLER.md §4's "never
 // blank the screen" rule.
 //
 // Since Phase 4 a poll may also skip the admin API or the lists

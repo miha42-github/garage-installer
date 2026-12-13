@@ -92,7 +92,7 @@ func TestDialog_DeleteMode_RequiresExactMatch(t *testing.T) {
 	})
 
 	// Wrong text — must not submit, exactly the "single stray keypress
-	// must not delete a bucket" property PHASE_2_GARAGE_INSTALLER.md §3
+	// must not delete a bucket" property docs/plans/PHASE_2_GARAGE_INSTALLER.md §3
 	// point 2 requires.
 	m = typeString(t, m, "vault-dat")
 	m = drive(t, m, enterKey())
@@ -199,7 +199,7 @@ func TestDialog_SecretReveal_AnyKeyDismisses(t *testing.T) {
 }
 
 func TestDialog_SecretNeverAppearsInEventLog(t *testing.T) {
-	// PHASE_2_GARAGE_INSTALLER.md §3 point 4: the secret must never end
+	// docs/plans/PHASE_2_GARAGE_INSTALLER.md §3 point 4: the secret must never end
 	// up in the rolling event log, which — unlike the dialog — persists
 	// on screen and could scroll past faster than someone reads it.
 	m := NewModel(healthyNodes(), 5*time.Second)

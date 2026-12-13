@@ -12,7 +12,7 @@ import (
 // fakeRunner serves canned bytes per verb, recorded from testdata/*.json —
 // the real GetClusterStatus/GetClusterHealth/ListBuckets/ListKeys output
 // captured against a live v2.1.0 cluster this session (see
-// PHASE_1_GARAGE_INSTALLER.md §1), except where noted otherwise. For
+// docs/plans/PHASE_1_GARAGE_INSTALLER.md §1), except where noted otherwise. For
 // mutating (payload-carrying) verbs, receivedPayloads records what was
 // actually sent so Phase 2 tests can assert on request shape, not just
 // response handling — see TestCreateBucket_SendsGlobalAliasNotEmptyPayload
@@ -245,7 +245,7 @@ func TestCall_MalformedJSON(t *testing.T) {
 //
 // These tests assert on the ACTUAL REQUEST SHAPE sent (via
 // fakeRunner.receivedPayloads), not just how the client handles a canned
-// response. That's deliberate: PHASE_2_GARAGE_INSTALLER.md §0 happened
+// response. That's deliberate: docs/plans/PHASE_2_GARAGE_INSTALLER.md §0 happened
 // because nobody had a test — automated or otherwise — that would have
 // caught "this call sends `{}`" before it reached a real server. A test
 // that only feeds in a canned response and checks the parsed result
@@ -282,7 +282,7 @@ func TestCreateBucket_RejectsEmptyAliasWithoutCallingRunner(t *testing.T) {
 			t.Errorf("CreateBucket(%q) error = nil, want non-nil", alias)
 		}
 		if runner.receivedPayloads != nil {
-			t.Errorf("CreateBucket(%q): Runner was called, want it never reached for a blank alias — this is the exact class of mistake PHASE_2_GARAGE_INSTALLER.md §0 describes", alias)
+			t.Errorf("CreateBucket(%q): Runner was called, want it never reached for a blank alias — this is the exact class of mistake docs/plans/PHASE_2_GARAGE_INSTALLER.md §0 describes", alias)
 		}
 	}
 }
@@ -392,7 +392,7 @@ func TestCreateKey_RejectsEmptyNameWithoutCallingRunner(t *testing.T) {
 		t.Fatal("CreateKey(\"\") error = nil, want non-nil")
 	}
 	if runner.receivedPayloads != nil {
-		t.Error("CreateKey(\"\"): Runner was called, want it never reached — this is exactly the accidental \"Unnamed key\" creation from PHASE_2_GARAGE_INSTALLER.md §0")
+		t.Error("CreateKey(\"\"): Runner was called, want it never reached — this is exactly the accidental \"Unnamed key\" creation from docs/plans/PHASE_2_GARAGE_INSTALLER.md §0")
 	}
 }
 

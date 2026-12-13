@@ -1,5 +1,5 @@
 // Package history keeps a few minutes of each monitored value in memory
-// (PHASE_4_GARAGE_INSTALLER.md §3.4) and draws sparklines from it. Nothing
+// (docs/plans/PHASE_4_GARAGE_INSTALLER.md §3.4) and draws sparklines from it. Nothing
 // is written to disk: for long-term history, point a real Prometheus at
 // Garage's /metrics.
 package history

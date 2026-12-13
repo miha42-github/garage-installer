@@ -1,7 +1,7 @@
 // Package tui is the Bubble Tea root model for garage-tui. One tea.Model,
 // full View() redraw every frame — no incremental diff state anywhere,
-// which is deliberate (see PHASE_1_GARAGE_INSTALLER.md §4 and
-// NEW_TUI_PLAN.md §3.3 on why that's the property that makes this reliable
+// which is deliberate (see docs/plans/PHASE_1_GARAGE_INSTALLER.md §4 and
+// docs/plans/archive/NEW_TUI_PLAN.md §3.3 on why that's the property that makes this reliable
 // where the deno_tui-based screen wasn't).
 package tui
 
@@ -21,7 +21,7 @@ import (
 const maxEvents = 200
 
 // tab identifies which screen is active. All four are read-only in Phase
-// 1 (PHASE_1_GARAGE_INSTALLER.md §2) — mutating actions (create/delete
+// 1 (docs/plans/PHASE_1_GARAGE_INSTALLER.md §2) — mutating actions (create/delete
 // bucket or key) attach to the buckets/keys screens in Phase 2 without
 // needing new tabs.
 type tab int
@@ -58,7 +58,7 @@ func (t tab) label() string {
 // tea.KeyPressMsg to the active dialog FIRST — tab-switching, quit, and
 // every other normal keybinding are suspended until it's dismissed. This
 // mirrors the old deno_tui Config pane's key-capture-first pattern
-// (PHASE_2_GARAGE_INSTALLER.md §4), which is the one part of that screen
+// (docs/plans/PHASE_2_GARAGE_INSTALLER.md §4), which is the one part of that screen
 // that worked correctly.
 type dialogMode int
 
@@ -90,7 +90,7 @@ type Model struct {
 	selectedBucket int
 	selectedKey    int
 
-	// dialog state (PHASE_2_GARAGE_INSTALLER.md §3/§4). Only one of
+	// dialog state (docs/plans/PHASE_2_GARAGE_INSTALLER.md §3/§4). Only one of
 	// confirm/secret is ever meaningful at a time, selected by dialog.
 	dialog      dialogMode
 	confirm     screens.ConfirmDialog
@@ -169,7 +169,7 @@ func (m Model) visibleTabs() []tab {
 }
 
 // NewModel builds the initial Model. interval is the polling period
-// (PHASE_1_GARAGE_INSTALLER.md's plan default is 5s).
+// (docs/plans/PHASE_1_GARAGE_INSTALLER.md's plan default is 5s).
 func NewModel(nodes []poller.Node, interval time.Duration) Model {
 	return Model{nodes: nodes, interval: interval, hist: history.NewSet(), window: 5 * time.Minute}
 }
@@ -219,7 +219,7 @@ func (m *Model) closeDialog() {
 //
 // The type assertion below is safe because main.go only ever constructs
 // poller.Node.Source via garage.New(...) — poller.NodeSource is narrower
-// than *garage.Client on purpose (PHASE_1_GARAGE_INSTALLER.md §2's Runner
+// than *garage.Client on purpose (docs/plans/PHASE_1_GARAGE_INSTALLER.md §2's Runner
 // interface does the same narrowing one layer down), but the concrete
 // value underneath is always the full client.
 func (m Model) adminClient() (*garage.Client, bool) {
@@ -247,7 +247,7 @@ func (m Model) adminClient() (*garage.Client, bool) {
 // display alias (screens's DisplayName() — the first global alias, or
 // the bucket falls back to matching by ID for alias-less buckets). Used
 // by the KEYS screen's grant/revoke flow, which asks for a bucket by
-// name rather than requiring a picker widget (PHASE_2_GARAGE_INSTALLER.md
+// name rather than requiring a picker widget (docs/plans/PHASE_2_GARAGE_INSTALLER.md
 // §5 M5).
 func (m Model) findBucketByAlias(alias string) (garage.Bucket, bool) {
 	for _, b := range m.snapshot.Buckets {

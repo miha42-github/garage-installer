@@ -1,6 +1,6 @@
 // Package garage wraps the `garage json-api` verbs Phase 1 needs, as typed
 // Go structs. Field shapes were verified against a live v2.1.0 cluster this
-// session (see PHASE_1_GARAGE_INSTALLER.md §1) — not guessed from docs.
+// session (see docs/plans/PHASE_1_GARAGE_INSTALLER.md §1) — not guessed from docs.
 package garage
 
 import "time"
@@ -101,13 +101,13 @@ type Key struct {
 // published OpenAPI v2 spec (https://garagehq.deuxfleurs.fr/api/garage-admin-v2.json)
 // and, where noted, against a real server's validation error for an
 // intentionally-incomplete payload — never by sending a "probably fine"
-// payload and seeing what happens (see PHASE_2_GARAGE_INSTALLER.md §0 for
+// payload and seeing what happens (see docs/plans/PHASE_2_GARAGE_INSTALLER.md §0 for
 // why that's the one thing not to do here).
 
 // createBucketRequest is CreateBucket's request body. GlobalAlias is the
 // only field Phase 2 uses — Garage also supports LocalAlias (a
 // key-scoped, non-global alias) and creating a bucket with no alias at
-// all, neither of which Phase 2 exposes (PHASE_2_GARAGE_INSTALLER.md §1
+// all, neither of which Phase 2 exposes (docs/plans/PHASE_2_GARAGE_INSTALLER.md §1
 // non-goals).
 type createBucketRequest struct {
 	GlobalAlias *string `json:"globalAlias"`
@@ -123,7 +123,7 @@ type deleteRequest struct {
 // createKeyRequest is CreateKey's request body (Garage's OpenAPI spec
 // names the schema UpdateKeyRequestBody and reuses it for creation).
 // Phase 2 only sets Name — expiration and the key-level createBucket
-// permission are both out of scope (PHASE_2_GARAGE_INSTALLER.md §1).
+// permission are both out of scope (docs/plans/PHASE_2_GARAGE_INSTALLER.md §1).
 type createKeyRequest struct {
 	Name string `json:"name"`
 }

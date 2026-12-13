@@ -154,7 +154,7 @@ func TestFailedPoll_KeepsLastGoodDataVisible(t *testing.T) {
 	}
 
 	// Swap in a totally-failing set of nodes and poll again — the exact
-	// scenario PHASE_1_GARAGE_INSTALLER.md §4 targets: this must never
+	// scenario docs/plans/PHASE_1_GARAGE_INSTALLER.md §4 targets: this must never
 	// blank the screen.
 	m.nodes = degradedNodes()
 	m = drive(t, m, snapshotMsg(poller.Fetch(context.Background(), m.nodes)))

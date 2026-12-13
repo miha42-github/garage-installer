@@ -1,4 +1,4 @@
-// Package meters draws htop-style meters (PHASE_4_GARAGE_INSTALLER.md §4.1):
+// Package meters draws htop-style meters (docs/plans/PHASE_4_GARAGE_INSTALLER.md §4.1):
 // a bar whose fill colour follows the value (green, yellow over 70 %,
 // red over 90 %) with the reading right-aligned inside it, like
 // htop's CPU[|||||     23.0%]. Unknown values draw an empty bar with "–",

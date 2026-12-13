@@ -1,5 +1,5 @@
 // Package style holds shared lipgloss style definitions, in one place
-// (PHASE_1_GARAGE_INSTALLER.md §3) so both the root tui package and
+// (docs/plans/PHASE_1_GARAGE_INSTALLER.md §3) so both the root tui package and
 // tui/screens render with the same palette without an import cycle
 // between them (screens can't import tui; both import style instead).
 package style

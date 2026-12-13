@@ -17,7 +17,7 @@ import (
 // is routed to handler, which decides stdout/stderr/exit status. This lets
 // client_test.go exercise Client.Run against canned and deliberately-broken
 // responses without any real network or a real Garage node
-// (PHASE_1_GARAGE_INSTALLER.md §6.2).
+// (docs/plans/PHASE_1_GARAGE_INSTALLER.md §6.2).
 type testServer struct {
 	addr string
 }

@@ -118,7 +118,7 @@ Extract detailed troubleshooting from README.md and expand with:
 ```markdown
 # Troubleshooting Guide
 
-**[← Back to Documentation Index](README.md)** | **[Main README](../README.md)**
+**[← Back to Documentation Index](../../../README.md)** | **[Main README](../README.md)**
 
 ...content...
 ```
@@ -130,21 +130,21 @@ Update existing documentation files to include navigation:
 ```markdown
 # AWS CLI Configuration
 
-**[← Back to Documentation Index](README.md)** | **[Main README](../README.md)**
+**[← Back to Documentation Index](../../../README.md)** | **[Main README](../README.md)**
 ```
 
 **docs/nodejs-express-integration.md:**
 ```markdown
 # Node.js + Express Integration with Garage
 
-**[← Back to Documentation Index](README.md)** | **[Main README](../README.md)**
+**[← Back to Documentation Index](../../../README.md)** | **[Main README](../README.md)**
 ```
 
 **docs/state-persistence.md:**
 ```markdown
 # State Persistence & Resume Capability
 
-**[← Back to Documentation Index](README.md)** | **[Main README](../README.md)**
+**[← Back to Documentation Index](../../../README.md)** | **[Main README](../README.md)**
 ```
 
 **Files Modified:**
@@ -194,7 +194,7 @@ Consolidate all future enhancements from multiple sources:
 ```markdown
 # Garage Installer - Future Development
 
-**[← Back to Main README](README.md)**
+**[← Back to Main README](../../../README.md)**
 
 ## Overview
 This document tracks planned improvements and future development for the Garage Installer project.
@@ -235,7 +235,7 @@ This document tracks planned improvements and future development for the Garage 
 - [ ] Video walkthrough and tutorials
 
 ## Contributing
-See [CONTRIBUTING.md](CONTRIBUTING.md) for how to contribute to these initiatives.
+See [CONTRIBUTING.md](../../../CONTRIBUTING.md) for how to contribute to these initiatives.
 ```
 
 #### 2.2 Merge project-plan.md Content and Delete File
@@ -286,7 +286,7 @@ Deep technical dive covering:
 ```markdown
 # Architecture Deep Dive
 
-**[← Back to Documentation Index](README.md)** | **[Main README](../README.md)**
+**[← Back to Documentation Index](../../../README.md)** | **[Main README](../README.md)**
 ```
 
 **Merge from project-plan.md:**
@@ -314,7 +314,7 @@ Day-2 operations covering:
 ```markdown
 # Cluster Management
 
-**[← Back to Documentation Index](README.md)** | **[Main README](../README.md)**
+**[← Back to Documentation Index](../../../README.md)** | **[Main README](../README.md)**
 ```
 
 **Content:**
@@ -336,7 +336,7 @@ The current file exists but needs expansion:
 ```markdown
 # State Persistence & Resume Capability
 
-**[← Back to Documentation Index](README.md)** | **[Main README](../README.md)**
+**[← Back to Documentation Index](../../../README.md)** | **[Main README](../README.md)**
 ```
 
 **Expand content:**

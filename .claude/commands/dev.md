@@ -1,19 +1,9 @@
 # /dev
 
-Start the installer in development mode (prompt-driven wizard by default).
+Run garage-tui from source.
 
 ```bash
-deno task dev
+cd garage-tui && go run .
 ```
 
-To opt into the deno_tui screen instead (known rendering bugs, no bucket/key admin — only for work on `src/tui/`):
-
-```bash
-GARAGE_USE_TUI=1 deno task dev
-```
-
-Logs are written to `garage-installer.log` in the working directory. Tail it in another terminal for real-time debug output:
-
-```bash
-tail -f garage-installer.log
-```
+Use only throwaway clusters for changes. `go run . -cluster NAME` selects one.

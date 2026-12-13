@@ -1,34 +1,17 @@
-# Garage Installer Documentation
+# Documentation
 
-**[← Back to Main README](../README.md)**
+**[← Main README](../README.md)**: what garage-tui is, getting it, quick start.
 
-> **These guides cover the retired Deno wizard.** It gets no further releases
-> or fixes. Use **garage-tui**: see the [main README](../README.md). The AWS CLI
-> and Node.js guides apply to any Garage cluster, however it was installed.
+| Page | For |
+|---|---|
+| [Operations](operations.md) | Install, upgrade, add a node, back up, uninstall, adopt a wizard cluster |
+| [HTTPS](https.md) | Turn it on, renew, and make clients trust it |
+| [Clients](clients.md) | AWS CLI, Node.js, Java, web UI |
+| [Troubleshooting](troubleshooting.md) | Errors and their fixes |
+| [FAQ](FAQ.md) | Secrets, rotating them, a leaked secret |
+| [`garage-tui/README.md`](../garage-tui/README.md) | Every command and key |
+| [`examples/`](../examples/README.md) | Scripts and code you can run |
+| [`plans/`](plans/) | Implementation plans, test logs and the [roadmap](plans/ROADMAP.md) |
 
-## Getting Started
-- [Coming from the wizard](../README.md#coming-from-the-deno-wizard)
-- [Installation Prerequisites](troubleshooting.md#installing-prerequisites)
-- [Quick Reference](quick-reference.md) - Command cheat sheet
-
-## Configuration Guides
-- **[Integration Examples](../examples/)** - Complete AWS CLI and Node.js examples
-- [AWS CLI Configuration](aws-cli-configuration.md) - Complete AWS CLI setup with Garage
-- [Node.js + Express Integration](nodejs-express-integration.md) - Backend integration patterns
-- [State Persistence & Resume](state-persistence.md) - Understanding checkpoint/resume functionality
-
-## Operations & Management
-- [Troubleshooting Guide](troubleshooting.md) - Comprehensive problem resolution
-- [Cluster Management](cluster-management.md) - Day-2 operations and maintenance
-- [Architecture Deep Dive](architecture.md) - Technical implementation details
-- [FAQ](FAQ.md) - Secrets, rotating the RPC secret and admin token, leaked-secret response
-
-## Project Information
-- [Future Roadmap](../FUTURES.md) - Planned features and improvements
-- [Contributing Guide](../CONTRIBUTING.md) - How to contribute
-- [Changelog](../CHANGELOG.md) - Version history
-- [Build & Development](../README.md#development) - Building from source
-
----
-
-*This documentation is for Garage Installer v0.1+*
+The Deno wizard's guides were removed after v0.3.0. They are in the
+[v0.1.2 tag](https://github.com/miha42-github/garage-installer/tree/v0.1.2/docs).

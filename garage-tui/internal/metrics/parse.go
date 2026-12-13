@@ -1,6 +1,6 @@
 // Package metrics reads Garage's Prometheus /metrics endpoint: a small
 // text-format parser, plus rates and histogram quantiles computed from
-// two scrapes (PHASE_4_GARAGE_INSTALLER.md §3.1). It avoids the
+// two scrapes (docs/plans/PHASE_4_GARAGE_INSTALLER.md §3.1). It avoids the
 // Prometheus client libraries on purpose: we need only the text format
 // and a handful of helpers.
 package metrics

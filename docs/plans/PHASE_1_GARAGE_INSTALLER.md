@@ -2,7 +2,7 @@
 
 **Scope of this document:** Phase 1 only — a read-only, real-time **status and monitoring** dashboard. No configuration editing, no install/uninstall, no bucket/key mutation. Those are explicitly deferred to later phases (§8), and this plan's architecture is shaped so they attach cleanly later without a rewrite.
 
-This is a new, standalone Go module. It does not modify, import, or depend on anything in `src/`. It reads the same `~/.garage-installer/config.json` the Deno wizard already writes and nothing else is shared between the two tools. See [NEW_TUI_PLAN.md](NEW_TUI_PLAN.md) for the research and reasoning behind this choice.
+This is a new, standalone Go module. It does not modify, import, or depend on anything in `src/`. It reads the same `~/.garage-installer/config.json` the Deno wizard already writes and nothing else is shared between the two tools. See [NEW_TUI_PLAN.md](archive/NEW_TUI_PLAN.md) for the research and reasoning behind this choice.
 
 ---
 
@@ -76,7 +76,7 @@ garage-tui/                        # new top-level dir, sibling to src/, own go.
 
 ## 4. Bubble Tea architecture
 
-Elm Architecture, one root `tea.Model`, full `View()` redraw every frame — no incremental diff state anywhere in this app, which is the property that makes this reliable (see [NEW_TUI_PLAN.md](NEW_TUI_PLAN.md) §3.3 on why that class of bug is structurally impossible here).
+Elm Architecture, one root `tea.Model`, full `View()` redraw every frame — no incremental diff state anywhere in this app, which is the property that makes this reliable (see [NEW_TUI_PLAN.md](archive/NEW_TUI_PLAN.md) §3.3 on why that class of bug is structurally impossible here).
 
 ```go
 type Snapshot struct {
@@ -150,7 +150,7 @@ Kept explicit so Phase 1's structure doesn't need surgery later:
 
 - **Phase 2 (bucket/key mutation)**: adds `CreateBucket`/`DeleteBucket`/`CreateKey`/`DeleteKey`/`AllowBucket`/`DenyBucket` to `garage/client.go` (same `json-api` pattern, different verbs — Garage's admin API has write endpoints for all of these), plus confirm-dialog screens in `tui/screens/`. The read-only list screens from Phase 1 become the base UI these actions attach to (a `[c]reate` / `[d]elete` keybinding on the existing buckets/keys screens), not new screens from scratch.
 - **Phase 3 (config view/edit, validation runner)**: `config.go` gains a `Save()` alongside the existing `Load()`; a new `tui/screens/config.go` and `tui/screens/validate.go` follow the same screen pattern as Phase 1's screens.
-- **Phase 4 (install/uninstall)**: biggest scope jump — likely stays wizard-only permanently unless there's a specific reason to duplicate that orchestration logic in Go; flagged as an open decision, not a commitment, in [NEW_TUI_PLAN.md](NEW_TUI_PLAN.md).
+- **Phase 4 (install/uninstall)**: biggest scope jump — likely stays wizard-only permanently unless there's a specific reason to duplicate that orchestration logic in Go; flagged as an open decision, not a commitment, in [NEW_TUI_PLAN.md](archive/NEW_TUI_PLAN.md).
 
 ---
 

@@ -1,7 +1,7 @@
 # Mirrors deno.json's task names (compile / compile-linux / compile-macos /
 # compile-windows / build-all / test) one level up, so the two tools in
 # this repo are driven the same way even though they're different
-# toolchains — see PHASE_1_GARAGE_INSTALLER.md §6.
+# toolchains — see docs/plans/PHASE_1_GARAGE_INSTALLER.md §6.
 
 BINARY  := garage-tui
 DIST    := dist

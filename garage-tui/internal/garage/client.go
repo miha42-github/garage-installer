@@ -77,7 +77,7 @@ func (c *Client) ListKeys(ctx context.Context) ([]Key, error) {
 
 // --- Phase 2: mutating operations ---
 //
-// See PHASE_2_GARAGE_INSTALLER.md §3 point 3: every method below takes a
+// See docs/plans/PHASE_2_GARAGE_INSTALLER.md §3 point 3: every method below takes a
 // required Go parameter for whatever it's creating, and validates it
 // before ever touching the Runner. There is no code path through this
 // client that can send Garage a payload equivalent to `{}` for a create
@@ -137,7 +137,7 @@ func validateBucketName(alias string) error {
 // CreateBucket creates a bucket with alias as its global alias. alias
 // must be non-empty and a valid S3 bucket name — this client has no way
 // to create an alias-less bucket, unlike the raw API
-// (PHASE_2_GARAGE_INSTALLER.md §1 non-goals: Phase 2 only supports the
+// (docs/plans/PHASE_2_GARAGE_INSTALLER.md §1 non-goals: Phase 2 only supports the
 // single-global-alias case).
 func (c *Client) CreateBucket(ctx context.Context, alias string) (*Bucket, error) {
 	if err := requireNonBlank("bucket alias", alias); err != nil {
@@ -168,7 +168,7 @@ func (c *Client) DeleteBucket(ctx context.Context, id string) error {
 // CreateKey creates a new access key named name. The response's
 // SecretAccessKey is populated exactly once — the TUI layer is
 // responsible for showing it to the user and never persisting or logging
-// it (PHASE_2_GARAGE_INSTALLER.md §3 point 4).
+// it (docs/plans/PHASE_2_GARAGE_INSTALLER.md §3 point 4).
 func (c *Client) CreateKey(ctx context.Context, name string) (*CreatedKey, error) {
 	if err := requireNonBlank("key name", name); err != nil {
 		return nil, err
@@ -226,7 +226,7 @@ func (c *Client) DenyBucketKey(ctx context.Context, bucketID, keyID string, perm
 // --- Phase 3: cluster layout (installer) ---
 //
 // Payload shapes come from Garage's admin API v2 OpenAPI spec
-// (PHASE_3_GARAGE_INSTALLER.md §12), not from probing a live cluster.
+// (docs/plans/PHASE_3_GARAGE_INSTALLER.md §12), not from probing a live cluster.
 
 // GetClusterLayout runs `json-api GetClusterLayout`.
 func (c *Client) GetClusterLayout(ctx context.Context) (*ClusterLayout, error) {
