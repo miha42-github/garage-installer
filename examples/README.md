@@ -19,6 +19,11 @@ examples/
     └── README.md
 ```
 
+## Web UI
+
+[`web-ui/`](web-ui/README.md) runs a browser interface for a cluster, over HTTPS
+if you turned it on.
+
 ## Prerequisites
 
 - Running Garage cluster (installed via the main installer)
