@@ -13,5 +13,9 @@ type InstalledMsg struct{ Cluster string }
 // UninstalledMsg reports that a cluster's config file was moved aside.
 type UninstalledMsg struct{ Cluster string }
 
+// ChangedMsg reports that a cluster file may have changed (or that one was
+// added), so the shell should reload it. Cluster may be empty.
+type ChangedMsg struct{ Cluster string }
+
 // Back is a tea.Cmd-compatible function returning BackMsg.
 func Back() any { return BackMsg{} }

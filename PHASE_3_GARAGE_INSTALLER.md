@@ -696,7 +696,7 @@ Garage stopped on `mac-node-2`; everything asked through `mac-node-1`.
 
 **D4: the legacy cluster extended to three nodes (2026-12-13).** `add-node` added legacy-node-3; all 14 steps passed on the first run, with no rollback. 1106 blocks copied. Afterwards: all three nodes healthy, 256/256 partitions, resync queues empty, `replication_factor = 3` everywhere; the three buckets matched the off-cluster backup in object count and size; the key's write permission was back; the application was being served with no refused requests. Not measured: the length of the outage. Not checked: object contents against the backup's checksums, and a node-down test on this cluster.
 
-**Goal: command line and TUI parity.** Every operation should be available both ways. Today `add-node`, `upgrade` and `adopt` are command line only; their TUI screens follow once the steps are proven.
+**Goal: command line and TUI parity.** Every operation should be available both ways. `upgrade`, `add-node` and `adopt` have TUI screens since 2026-12-13, in a new Maintain section that runs the same functions as the commands.
 
 
 ---

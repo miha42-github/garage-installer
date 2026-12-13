@@ -4,7 +4,7 @@
 
 Tools that deploy and run small S3-compatible object storage clusters using [Garage](https://garagehq.deuxfleurs.fr/), for development and lab environments.
 
-- **`garage-tui/` (Go) is the primary tool**: install, monitor, manage and uninstall, from one TUI. It supports a single node today (Ubuntu/Docker, macOS/Colima); two-node is next (Phase 3, Stage C). New work goes here.
+- **`garage-tui/` (Go) is the primary tool**: install, monitor, manage and uninstall, from one TUI. It installs one or two nodes (Ubuntu/Docker, macOS/Colima), grows a cluster to three and upgrades it. New work goes here.
 - **The Deno wizard (`mod.ts`, `src/`) is deprecated.** It still installs the original two-node Ubuntu/Debian cluster. Fixes only, no new features. It stays until garage-tui can take over the clusters it installed.
 
 **Not for production.** 2-node clusters have no fault tolerance.
@@ -39,7 +39,7 @@ keys and testing, and the plans:
 [`PHASE_4_GARAGE_INSTALLER.md`](PHASE_4_GARAGE_INSTALLER.md) (monitoring v2).
 
 ```bash
-cd garage-tui && go run .     # shell: Clusters, Install, Monitor, Manage, Uninstall
+cd garage-tui && go run .     # shell: Clusters, Install, Monitor, Manage, Maintain, Uninstall
 make test                     # go test ./... -race
 ```
 
@@ -128,7 +128,7 @@ HealthStatus  "ok" | "degraded" | "down" | "unknown"
 
 ## Current Work
 
-garage-tui two-node install (Phase 3, Stage C). The Deno wizard and its deno_tui screen (`src/tui/`) are deprecated: don't add features there.
+garage-tui lifecycle operations (Phase 3, Stages C and D). The Deno wizard and its deno_tui screen (`src/tui/`) are deprecated: don't add features there.
 
 ---
 

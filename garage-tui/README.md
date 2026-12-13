@@ -78,6 +78,15 @@ logged or saved. Garage's admin API has almost no guard against mistakes
 Every change therefore needs a confirmation, and a delete needs you to
 type the exact name.
 
+### Maintain
+
+Changes to an installed cluster, run by the same code as the commands below:
+upgrade Garage, add a node (one to two, or two to three), and adopt a Deno wizard
+cluster. A change shows its plan and waits for the cluster name to be typed. An
+unfinished one offers only resume or roll back. `m` returns to the menu and
+leaves it running, `esc` twice interrupts it, and quitting while one runs takes
+two presses.
+
 ### Uninstall
 
 - Removes the container and the image, and frees the ports.
@@ -215,7 +224,7 @@ Moves a garage-tui cluster to a newer release of the same major version, one
 node at a time: pull, record the contents and write a test object, sync tables,
 then for each node stop, copy its metadata, change the image tag, start, and
 wait until it is healthy and serves the test object. It shows the plan and asks
-for the cluster's name first. No TUI screen yet.
+for the cluster's name first. In the TUI: Maintain.
 
 - On two nodes, reads continue and **writes fail while a node restarts**.
 - Run the same command again to resume. `--one-node` stops after one node.
@@ -232,8 +241,7 @@ garage-tui add-node --cluster NAME --rollback     # undo an unfinished run
 
 Grows a cluster from one node to two, or two to three, keeping a copy of the data
 on every node. Prepare the new node first (`node-setup`). It reads every node,
-shows what will change and waits for the cluster name to be typed. No TUI screen
-yet.
+shows what will change and waits for the cluster name to be typed. In the TUI: Maintain.
 
 **The service is down while it runs.** It raises `replication_factor`, which
 Garage does not officially support on an existing cluster, so it stops every
