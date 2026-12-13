@@ -752,7 +752,13 @@ Run only with your approval, because it stops a node. For each node count, on a 
 - **1 node:** one proxy, one certificate.
 - **2 and 3 nodes:** one proxy and one certificate per node, all signed by the one cluster CA. Clients can use any node. Spreading clients across nodes (DNS round-robin or a load balancer) is out of scope here.
 
-**Open questions for E1:** local CA versus a supplied certificate as the default; whether plain 3900 stays open to the LAN; and how an existing cluster gets TLS added. That is a lifecycle operation (§16.2), so it waits for the lifecycle foundation from C1/C5.
+**Decided 2026-12-13 and built (`garage-tui tls`):**
+- The certificates come from a private authority kept on the workstation. Supplying your own certificates isn't built.
+- Port 3900 stays open.
+- The proxy listens on **3443**, not 443, and is **its own compose project** in `<workdir>/tls`, reaching Garage through `host.docker.internal`. Garage's files aren't touched and it isn't restarted, so it applies to existing clusters, adopted ones included.
+- Only the S3 API is proxied. The admin API is still reached over SSH tunnels.
+
+**First live run (mac pair, two nodes, 2026-12-13):** a fresh headless two-node install, then `tls enable`. Through each node, an object was written, read and deleted over HTTPS from the workstation trusting only the cluster's authority; curl rejected the certificate without it. Renewal was then run from the TUI, and uninstall removed the proxies. On a later two-node install the operator listed, uploaded and downloaded with the AWS CLI over HTTPS (contents identical). The AWS CLI needs `--region` when its profile's default differs. Not checked: a Java client, `disable` live, rootless Docker, an adopted cluster.
 
 ---
 

@@ -38,6 +38,9 @@ type Settings struct {
 	// Region is garage.toml's s3_region, which S3 clients sign with.
 	// Empty only in install state saved before it existed; see S3Region.
 	Region string
+	// TLS asks for HTTPS once the cluster is installed. The install itself
+	// doesn't act on it: its caller runs RunTLS afterwards.
+	TLS bool `json:",omitempty"`
 }
 
 // DefaultRegion is the S3 region new installs use: the AWS default, which

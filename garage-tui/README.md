@@ -263,6 +263,27 @@ cluster. A node that can't be reached is left alone and reported; run it again
 once the node is back. The cluster file is moved aside only when every node is
 done.
 
+### HTTPS
+
+Turn it on at install (`--tls` with `install --silent`, or the HTTPS setting on
+the TUI's settings screen), or afterwards:
+
+```bash
+garage-tui tls enable --cluster NAME [--port 3443] [--name EXTRA]...
+garage-tui tls disable --cluster NAME
+```
+
+Garage doesn't serve HTTPS, so `enable` runs a Caddy proxy on each node, in its
+own compose project (`<workdir>/tls`). Garage isn't restarted or changed, and
+port 3900 stays open without encryption. In the TUI: Maintain.
+
+The certificates come from a private authority created on this computer, in
+`~/.garage-installer/tls/NAME/`; its key never leaves it. Clients must trust
+`ca.crt` there, and use path-style addressing. `enable` prints the AWS CLI and
+Java settings, then checks each node by writing and reading an object over HTTPS
+from this computer. Run it again to renew certificates (valid 825 days), or after
+adding a node.
+
 ## Building for distribution
 
 ```bash

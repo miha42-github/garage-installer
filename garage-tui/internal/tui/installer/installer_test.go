@@ -423,3 +423,18 @@ func TestUninstallConfirmNamesBothNodes(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPSSetting(t *testing.T) {
+	m := New()
+	m.phase = phaseSettings
+	m.nodes = []nodeState{{}}
+	m.settingsFields = defaultSettings("mac-node-1", "v2.6.0", "")
+	m.focus = len(m.settingsFields) - 1
+	if m.settings().TLS {
+		t.Fatal("HTTPS is on by default")
+	}
+	nm, _ := m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+	if !nm.(Model).settings().TLS {
+		t.Error("space didn't turn HTTPS on")
+	}
+}

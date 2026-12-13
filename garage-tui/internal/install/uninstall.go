@@ -161,6 +161,15 @@ func (u *Uninstaller) Stop(ctx context.Context) error {
 			return err
 		}
 		f := facts(n, conn)
+		if c, ok := conn.(Conn); ok {
+			removed, err := removeProxy(ctx, &Member{Node: n, Conn: c, Facts: f})
+			if err != nil {
+				return fmt.Errorf("removing the HTTPS proxy: %w", err)
+			}
+			if removed {
+				logf("HTTPS proxy removed")
+			}
+		}
 		if _, err := run(ctx, conn, 2*time.Minute, f.composeCmd("down")); err != nil {
 			return fmt.Errorf("compose down: %s", TruncateOneLine(remoteErr(err), 200))
 		}

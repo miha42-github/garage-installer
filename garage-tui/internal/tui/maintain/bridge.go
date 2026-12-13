@@ -19,11 +19,12 @@ type Ops struct {
 	Upgrade func(context.Context, install.UpgradeOptions, io.Reader, io.Writer) error
 	AddNode func(context.Context, install.AddNodeOptions, io.Reader, io.Writer) error
 	Adopt   func(context.Context, install.AdoptOptions, io.Writer) error
+	TLS     func(context.Context, install.TLSOptions, io.Reader, io.Writer) error
 }
 
 // RealOps are what the command line runs.
 func RealOps() Ops {
-	return Ops{Upgrade: install.RunUpgrade, AddNode: install.RunAddNode, Adopt: install.RunAdopt}
+	return Ops{Upgrade: install.RunUpgrade, AddNode: install.RunAddNode, Adopt: install.RunAdopt, TLS: install.RunTLS}
 }
 
 type run struct {

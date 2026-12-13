@@ -8,7 +8,11 @@ type BackMsg struct{}
 
 // InstalledMsg reports that a new cluster was installed and saved, so the
 // shell can refresh its cluster list and select it.
-type InstalledMsg struct{ Cluster string }
+type InstalledMsg struct {
+	Cluster string
+	// TLS asks the shell to turn HTTPS on for it next.
+	TLS bool
+}
 
 // UninstalledMsg reports that a cluster's config file was moved aside.
 type UninstalledMsg struct{ Cluster string }

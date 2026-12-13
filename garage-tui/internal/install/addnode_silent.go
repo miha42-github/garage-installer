@@ -227,6 +227,9 @@ func RunAddNode(ctx context.Context, o AddNodeOptions, in io.Reader, out io.Writ
 	n := st.Replicas()
 	p("Cluster %s now has %d nodes, with a copy of the data on each.", o.Cluster, n)
 	p("  Dashboard   garage-tui -cluster %s", o.Cluster)
+	if cfg.TLS != nil {
+		p("  HTTPS       run `garage-tui tls enable --cluster %s` to give the new node a certificate", o.Cluster)
+	}
 	p("  Backups     %s on each existing node, and %s here (both hold secrets)", a.backupDir(old[0]), backup)
 	if n == 3 {
 		p("  Reads and writes now continue with any one node down.")

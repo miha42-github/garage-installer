@@ -1,11 +1,12 @@
 // Package maintain is the shell's section for changing an installed cluster:
-// upgrade Garage, add a node, or adopt a cluster the Deno wizard installed.
+// upgrade Garage, add a node, turn HTTPS on, or adopt a Deno wizard cluster.
 package maintain
 
 import (
 	"context"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -35,6 +36,8 @@ const (
 	upgrade kind = iota
 	addNode
 	adopt
+	tlsOn
+	tlsOff
 )
 
 type action struct {
@@ -80,7 +83,8 @@ type Model struct {
 	result       error
 	resumable    bool // the run left a checkpoint behind
 	interrupting bool
-	scroll       int // lines up from the end
+	confirm      string // already confirmed, by the install that asked for this
+	scroll       int    // lines up from the end
 }
 
 // New builds the section.
@@ -125,6 +129,15 @@ func (m Model) actions() []action {
 				desc: "A copy of the data on every node. The service is down meanwhile."})
 		}
 	}
+	if t.Cfg != nil && t.Unfinished == "" {
+		if t.Cfg.TLS == nil {
+			out = append(out, action{kind: tlsOn, label: "Enable HTTPS", desc: "A proxy on each node with its own certificate. Garage isn't restarted."})
+		} else {
+			out = append(out,
+				action{kind: tlsOn, label: "Renew HTTPS certificates", desc: "New certificates from the same authority."},
+				action{kind: tlsOff, label: "Turn HTTPS off", desc: "Remove the proxies. The plain S3 port is unaffected."})
+		}
+	}
 	if t.Legacy {
 		out = append(out, action{kind: adopt, label: "Adopt the Deno wizard cluster", desc: "Give it a cluster file here. Nothing on the nodes changes."})
 	}
@@ -148,6 +161,11 @@ func (m Model) form(a action) []field {
 			{label: "Service user", hint: "empty for the same as the first node"},
 			{label: "Workdir", hint: "empty for the default"},
 			{label: "Zone", hint: "empty for the next free one"},
+		}
+	case a.kind == tlsOn:
+		return []field{
+			{label: "Port", hint: "empty for 3443"},
+			{label: "Extra names", hint: "other DNS names or addresses, comma separated"},
 		}
 	case a.kind == adopt:
 		return []field{
@@ -180,6 +198,12 @@ func (m Model) operation() func(context.Context, io.Reader, io.Writer) error {
 			Workdir: m.value("Workdir"), Zone: m.value("Zone"), Rollback: a.rollback}
 		return func(ctx context.Context, in io.Reader, out io.Writer) error { return ops.AddNode(ctx, o, in, out) }
 	}
+	if a.kind == tlsOn || a.kind == tlsOff {
+		o := install.TLSOptions{Cluster: cluster, Disable: a.kind == tlsOff, Confirm: m.confirm}
+		o.Port, _ = strconv.Atoi(m.value("Port"))
+		o.Names = strings.FieldsFunc(m.value("Extra names"), func(r rune) bool { return r == ',' || r == ' ' })
+		return func(ctx context.Context, in io.Reader, out io.Writer) error { return ops.TLS(ctx, o, in, out) }
+	}
 	o := install.AdoptOptions{Name: m.value("Cluster name"), User: m.value("Service user")}
 	return func(ctx context.Context, _ io.Reader, out io.Writer) error { return ops.Adopt(ctx, o, out) }
 }
@@ -193,6 +217,12 @@ func (m Model) begin() (Model, tea.Cmd) {
 		m.err = "both a name and a user are needed"
 		return m, nil
 	}
+	if v := m.value("Port"); v != "" {
+		if _, err := strconv.Atoi(v); err != nil {
+			m.err = "the port must be a number"
+			return m, nil
+		}
+	}
 	op := m.operation()
 	m.phase, m.err, m.asking, m.answer, m.finished, m.result, m.interrupting, m.scroll = phaseRun, "", false, "", false, nil, false, 0
 	m.resumable = false
@@ -200,6 +230,14 @@ func (m Model) begin() (Model, tea.Cmd) {
 	r, cmd := start(op)
 	m.run = r
 	return m, cmd
+}
+
+// EnableHTTPS starts turning HTTPS on for a cluster just installed. The
+// install's confirmation covered it, so it isn't asked for again.
+func (m Model) EnableHTTPS(t Target) (Model, tea.Cmd) {
+	m = m.SetTarget(t)
+	m.act, m.fields, m.confirm = action{kind: tlsOn, label: "Enable HTTPS"}, nil, t.Cluster
+	return m.begin()
 }
 
 // Init does nothing: the section waits for a choice.
@@ -267,7 +305,7 @@ func (m Model) key(k tea.KeyPressMsg) (Model, tea.Cmd) {
 			m.idx = min(m.idx+1, max(len(acts)-1, 0))
 		case "enter":
 			if m.idx < len(acts) {
-				m.act, m.focus, m.err = acts[m.idx], 0, ""
+				m.act, m.focus, m.err, m.confirm = acts[m.idx], 0, "", ""
 				m.fields = m.form(m.act)
 				// Nothing to ask: the operation shows its plan and waits.
 				if len(m.fields) == 0 {

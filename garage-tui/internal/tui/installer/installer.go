@@ -222,8 +222,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.log = append(m.log, "note: couldn't remove the install state file: "+err.Error())
 			}
 			m.phase = phaseDone
-			name := m.engine.State.Settings.ClusterName
-			return m, func() tea.Msg { return nav.InstalledMsg{Cluster: name} }
+			done := nav.InstalledMsg{Cluster: m.engine.State.Settings.ClusterName, TLS: m.engine.State.Settings.TLS}
+			return m, func() tea.Msg { return done }
 		}
 		return m, m.startStep()
 
@@ -317,7 +317,13 @@ func (m Model) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.phase = phasePreflight
 			return m.startPreflight(s, "Running")
 		}
-		editField(&m.settingsFields[m.focus], k)
+		if f := &m.settingsFields[m.focus]; f.label == httpsLabel {
+			if k.String() == "space" {
+				f.value = map[string]string{"no": "yes", "yes": "no"}[f.value]
+			}
+		} else {
+			editField(f, k)
+		}
 		return m, nil
 
 	case phasePreflight:
@@ -382,6 +388,8 @@ func versionField(latest, latestErr string) field {
 	}
 }
 
+const httpsLabel = "HTTPS"
+
 func defaultSettings(host, latest, latestErr string) []field {
 	name := strings.Trim(nonName.ReplaceAllString(strings.ToLower(strings.TrimSpace(host)), "-"), "-")
 	return []field{
@@ -390,6 +398,7 @@ func defaultSettings(host, latest, latestErr string) []field {
 		{label: "Capacity (GiB)", value: "100", hint: "storage capacity assigned to each node in the layout"},
 		versionField(latest, latestErr),
 		{label: "S3 region", value: install.DefaultRegion, hint: "the region S3 clients sign with (garage.toml s3_region); us-east-1 suits most clients"},
+		{label: httpsLabel, value: "no", hint: "space toggles · a proxy on each node, port 3443, certificates from an authority created here"},
 	}
 }
 
@@ -403,6 +412,7 @@ func (m Model) settings() install.Settings {
 		CapacityGB:    gb,
 		GarageVersion: strings.TrimSpace(m.settingsFields[3].value),
 		Region:        strings.TrimSpace(m.settingsFields[4].value),
+		TLS:           m.settingsFields[5].value == "yes",
 	}
 }
 
@@ -703,6 +713,9 @@ func (m Model) viewConfirm() string {
 	}
 	b.WriteString(fmt.Sprintf("  Image          %s:%s, not run as root\n", install.Image, s.GarageVersion))
 	b.WriteString("  Ports          3900 S3 · 3901 RPC · 3902 web · 3903 admin/metrics\n")
+	if s.TLS {
+		b.WriteString(fmt.Sprintf("  HTTPS          port %d, turned on once installed; port %d stays open\n", install.TLSPort, install.Ports.S3))
+	}
 	b.WriteString(fmt.Sprintf("  Capacity       %d GiB per node\n", s.CapacityGB))
 	b.WriteString(fmt.Sprintf("  Config file    ~/.garage-installer/clusters/%s.json (0600)\n\n", s.ClusterName))
 	b.WriteString(style.Dim.Render("New secrets are generated locally and sent over SSH stdin only.\n~/.garage-installer/config.json (legacy-node-1/legacy-node-2) is never written."))

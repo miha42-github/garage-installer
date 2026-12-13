@@ -50,7 +50,7 @@ var menu = []struct {
 	{secInstall, "Install", "Install Garage on one or two nodes. A third is added under Maintain."},
 	{secMonitor, "Monitor", "Live health, quorum, partitions and per-node status."},
 	{secManage, "Manage", "Buckets and keys: create, delete, grant and revoke access."},
-	{secMaintain, "Maintain", "Upgrade Garage, add a node, or adopt a Deno wizard cluster."},
+	{secMaintain, "Maintain", "Upgrade Garage, add a node, turn on HTTPS, or adopt a Deno wizard cluster."},
 	{secUninstall, "Uninstall", "Stop and remove a cluster installed by garage-tui, optionally deleting its data."},
 	{secQuit, "Quit", ""},
 }
@@ -323,9 +323,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.clusters = listClusters()
 		m.notice = "installed " + msg.Cluster
 		for _, c := range m.clusters {
-			if c.Name == msg.Cluster {
-				return m, m.selectCluster(c)
+			if c.Name != msg.Cluster {
+				continue
 			}
+			connect := m.selectCluster(c)
+			if !msg.TLS {
+				return m, connect
+			}
+			if m.maint.Running() {
+				m.notice += "; turn HTTPS on under Maintain once the current change ends"
+				return m, connect
+			}
+			m.menuIdx, m.inContent = int(secMaintain), true
+			var enable tea.Cmd
+			m.maint, enable = m.maint.EnableHTTPS(m.target())
+			m.maint, _ = m.maint.Update(m.childSize())
+			return m, tea.Batch(connect, enable, clearCmd)
 		}
 		return m, nil
 

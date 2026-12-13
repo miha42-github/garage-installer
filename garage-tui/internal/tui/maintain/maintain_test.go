@@ -84,12 +84,13 @@ func TestActionsOffered(t *testing.T) {
 		t    Target
 		want string
 	}{
-		"nothing":   {Target{}, ""},
-		"one node":  {Target{Cluster: "lab", Cfg: nodes(1)}, "Upgrade Garage|Add a node (1 → 2)"},
-		"two":       {Target{Cluster: "lab", Cfg: nodes(2), Legacy: true}, "Upgrade Garage|Add a node (2 → 3)|Adopt the Deno wizard cluster"},
-		"three":     {Target{Cluster: "lab", Cfg: nodes(3)}, "Upgrade Garage"},
-		"upgrading": {Target{Cluster: "lab", Cfg: nodes(2), Unfinished: "upgrade"}, "Resume the upgrade|Roll back the upgrade"},
-		"adding":    {Target{Cluster: "lab", Cfg: nodes(2), Unfinished: "add-node"}, "Resume adding the node|Roll back adding the node"},
+		"nothing":    {Target{}, ""},
+		"one node":   {Target{Cluster: "lab", Cfg: nodes(1)}, "Upgrade Garage|Add a node (1 → 2)|Enable HTTPS"},
+		"two":        {Target{Cluster: "lab", Cfg: nodes(2), Legacy: true}, "Upgrade Garage|Add a node (2 → 3)|Enable HTTPS|Adopt the Deno wizard cluster"},
+		"three":      {Target{Cluster: "lab", Cfg: nodes(3)}, "Upgrade Garage|Enable HTTPS"},
+		"with https": {Target{Cluster: "lab", Cfg: secured()}, "Upgrade Garage|Renew HTTPS certificates|Turn HTTPS off"},
+		"upgrading":  {Target{Cluster: "lab", Cfg: nodes(2), Unfinished: "upgrade"}, "Resume the upgrade|Roll back the upgrade"},
+		"adding":     {Target{Cluster: "lab", Cfg: nodes(2), Unfinished: "add-node"}, "Resume adding the node|Roll back adding the node"},
 	} {
 		if got := labels(New(Ops{}).SetTarget(c.t)); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
@@ -194,5 +195,25 @@ func TestInterruptAndLeave(t *testing.T) {
 	m, _ = pump(t, m, cmd)
 	if m.Running() || !strings.Contains(m.Body(80), "context canceled") {
 		t.Errorf("still running:\n%s", m.Body(80))
+	}
+}
+
+func secured() *config.GarageClusterFile {
+	c := nodes(3)
+	c.TLS = &config.TLS{Port: 3443}
+	return c
+}
+
+// HTTPS chosen at install starts without asking a second time.
+func TestEnableHTTPSAfterInstall(t *testing.T) {
+	var got install.TLSOptions
+	ops := Ops{TLS: func(_ context.Context, o install.TLSOptions, _ io.Reader, _ io.Writer) error {
+		got = o
+		return nil
+	}}
+	m, cmd := New(ops).EnableHTTPS(Target{Cluster: "lab", Cfg: nodes(2)})
+	m, _ = pump(t, m, cmd)
+	if got.Cluster != "lab" || got.Confirm != "lab" || got.Disable || m.Running() {
+		t.Errorf("options = %+v", got)
 	}
 }

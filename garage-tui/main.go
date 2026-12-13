@@ -32,6 +32,8 @@ func main() {
 			os.Exit(runAdopt(os.Args[2:]))
 		case "upgrade":
 			os.Exit(runUpgrade(os.Args[2:]))
+		case "tls":
+			os.Exit(runTLS(os.Args[2:]))
 		case "uninstall":
 			os.Exit(runUninstall(os.Args[2:]))
 		case "node-setup":
@@ -86,6 +88,16 @@ func usage() {
       Move a cluster to a newer Garage release of the same major version, one
       node at a time. Reads continue on two nodes; writes fail while a node
       restarts. Run it again to resume.
+
+  garage-tui install --silent --host HOST [--host HOST2] ... --tls
+                     [--tls-port 3443] [--tls-name EXTRA]...
+      Install, then turn on HTTPS (see below).
+
+  garage-tui tls enable|disable --cluster NAME [--port 3443] [--name EXTRA]...
+                     [--confirm NAME]
+      HTTPS for the S3 API: a proxy on each node, with certificates from an
+      authority created on this computer. Garage isn't restarted. Run enable
+      again to renew certificates.
 
   garage-tui adopt --name NAME --user USER [--from FILE]
       Give a cluster installed by the Deno wizard a garage-tui cluster file.
@@ -252,6 +264,40 @@ func runUpgrade(args []string) int {
 	}
 }
 
+func runTLS(args []string) int {
+	if len(args) == 0 || (args[0] != "enable" && args[0] != "disable") {
+		fmt.Fprintln(os.Stderr, "garage-tui tls: say enable or disable")
+		return 2
+	}
+	fs := flag.NewFlagSet("tls", flag.ContinueOnError)
+	fs.Usage = usage
+	o := install.TLSOptions{Disable: args[0] == "disable"}
+	fs.StringVar(&o.Cluster, "cluster", "", "cluster name (~/.garage-installer/clusters/NAME.json)")
+	fs.IntVar(&o.Port, "port", 0, "HTTPS port (default 3443)")
+	fs.Func("name", "extra DNS name or address for the certificates; repeatable", func(v string) error {
+		o.Names = append(o.Names, v)
+		return nil
+	})
+	fs.StringVar(&o.Confirm, "confirm", "", "the cluster name, to proceed without being asked")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	err := install.RunTLS(ctx, o, os.Stdin, os.Stdout)
+	var usageErr install.UsageError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &usageErr):
+		fmt.Fprintln(os.Stderr, "garage-tui tls:", err)
+		return 2
+	default:
+		fmt.Fprintln(os.Stderr, "garage-tui tls:", err)
+		return 1
+	}
+}
+
 func runInstall(args []string) int {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	fs.Usage = usage
@@ -267,6 +313,13 @@ func runInstall(args []string) int {
 	capacity := fs.Int("capacity", 100, "capacity in GiB")
 	version := fs.String("version", "latest", "Garage version tag, or latest")
 	region := fs.String("region", install.DefaultRegion, "S3 region clients sign with (garage.toml s3_region)")
+	withTLS := fs.Bool("tls", false, "turn on HTTPS once installed (with --silent; the TUI asks)")
+	var tlsOpts install.TLSOptions
+	fs.IntVar(&tlsOpts.Port, "tls-port", install.TLSPort, "HTTPS port")
+	fs.Func("tls-name", "extra DNS name or address for the certificates; repeatable", func(v string) error {
+		tlsOpts.Names = append(tlsOpts.Names, v)
+		return nil
+	})
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -281,6 +334,16 @@ func runInstall(args []string) int {
 	if len(hosts) > 0 {
 		host, peers = hosts[0], hosts[1:]
 	}
+	if *withTLS {
+		// Refused now rather than after the install.
+		if err := install.CheckTLSSettings(tlsOpts.Port, tlsOpts.Names); err != nil {
+			fmt.Fprintln(os.Stderr, "garage-tui install:", err)
+			return 2
+		}
+	}
+	if *cluster == "" && host != "" {
+		*cluster = install.DefaultClusterName(host)
+	}
 	err := install.RunSilent(ctx, install.Settings{
 		ClusterName: *cluster, Host: host, SSHUser: *user, Workdir: *workdir,
 		CapacityGB: *capacity, GarageVersion: *version, Region: *region,
@@ -288,6 +351,16 @@ func runInstall(args []string) int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "garage-tui install:", err)
 		return 1
+	}
+	if *withTLS {
+		// Asking for HTTPS with the install is the confirmation.
+		tlsOpts.Cluster, tlsOpts.Confirm = *cluster, *cluster
+		fmt.Println("\nTurning on HTTPS:")
+		if err := install.RunTLS(ctx, tlsOpts, os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "garage-tui install: the cluster is installed, but HTTPS failed:", err)
+			fmt.Fprintf(os.Stderr, "Try again with: garage-tui tls enable --cluster %s\n", *cluster)
+			return 1
+		}
 	}
 	return 0
 }

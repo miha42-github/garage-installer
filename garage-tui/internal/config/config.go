@@ -68,12 +68,19 @@ func (c Cluster) S3Region() string {
 	return c.Region
 }
 
+// TLS records the HTTPS proxy garage-tui put in front of each node's S3 port.
+type TLS struct {
+	Port  int      `json:"port"`
+	Names []string `json:"extraNames,omitempty"`
+}
+
 // GarageClusterFile mirrors configLoader.ts's GarageClusterFile interface.
 type GarageClusterFile struct {
 	ClusterName    string  `json:"clusterName,omitempty"`
 	DeploymentType string  `json:"deploymentType,omitempty"` // "single" | "dual" | "triple"
 	Nodes          []Node  `json:"nodes"`
 	Cluster        Cluster `json:"cluster"`
+	TLS            *TLS    `json:"tls,omitempty"`
 	InstalledAt    string  `json:"installedAt,omitempty"`
 	// AdoptedFrom is set on a cluster garage-tui didn't install, such as
 	// "deno-wizard". Its files on the nodes aren't garage-tui's.
