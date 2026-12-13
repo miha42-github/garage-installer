@@ -211,3 +211,58 @@ func TestRedoIfSameID(t *testing.T) {
 		t.Error("a good checkpoint was changed")
 	}
 }
+
+func twoNodeState() *State {
+	st := &State{Settings: Settings{ClusterName: "lab", Host: "mac-node-1", SSHUser: "garage", CapacityGB: 10, GarageVersion: "v2.1.0", Region: DefaultRegion},
+		Facts: Facts{Workdir: "/Users/garage/garage"}, RPCPublicAddr: "192.0.2.1:3901", Secrets: fakeSecrets, Done: map[string]bool{}}
+	st.AddPeer("mac-node-2", "garage", &Facts{Workdir: "/Users/garage/garage", DockerKind: "colima"}, "192.0.2.2")
+	return st
+}
+
+func TestTwoNodeInstallStateAndFile(t *testing.T) {
+	st := twoNodeState()
+	if st.Peers[0].RPCPublicAddr != "192.0.2.2:3901" {
+		t.Errorf("peer address = %q", st.Peers[0].RPCPublicAddr)
+	}
+	if !st.SameNodes("garage", []string{"MAC-NODE-1", "mac-node-2"}) || st.SameNodes("garage", []string{"mac-node-1"}) ||
+		st.SameNodes("other", []string{"mac-node-1", "mac-node-2"}) || st.SameNodes("garage", []string{"mac-node-2", "mac-node-1"}) {
+		t.Error("SameNodes matches the wrong installs")
+	}
+	f := (&Engine{State: st}).ClusterFile()
+	if f.DeploymentType != "dual" || f.Cluster.ReplicationFactor != 2 || len(f.Nodes) != 2 || f.Nodes[0].Name != "mac-node-1" || f.Nodes[1].Name != "mac-node-2" || f.Cluster.GarageVersion != "v2.1.0" {
+		t.Errorf("cluster file: %+v", f)
+	}
+	single := &State{Settings: st.Settings}
+	if f := (&Engine{State: single}).ClusterFile(); f.DeploymentType != "single" || f.Cluster.ReplicationFactor != 1 || f.Nodes[0].Name != "lab" {
+		t.Errorf("a single node's file changed: %+v", f)
+	}
+}
+
+func TestInstallSteps(t *testing.T) {
+	names := func(st *State) string {
+		var n []string
+		for _, s := range (&Engine{State: st}).Steps() {
+			n = append(n, s.Name)
+		}
+		return strings.Join(n, ",")
+	}
+	if got := names(&State{}); got != "files,pull,up,wait,layout,health,smoke,save" {
+		t.Errorf("single node steps = %s", got)
+	}
+	if got := names(twoNodeState()); got != "files,pull,up,wait,connect,layout,health,smoke,save" {
+		t.Errorf("two node steps = %s", got)
+	}
+}
+
+func TestCheckHosts(t *testing.T) {
+	for _, ok := range [][]string{{"a"}, {"a", "b"}} {
+		if err := CheckHosts(ok); err != nil {
+			t.Errorf("%v: %v", ok, err)
+		}
+	}
+	for _, bad := range [][]string{nil, {"a", "A"}, {"a", " "}, {"a", "b", "c"}} {
+		if err := CheckHosts(bad); err == nil {
+			t.Errorf("%v accepted", bad)
+		}
+	}
+}

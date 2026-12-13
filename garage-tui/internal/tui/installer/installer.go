@@ -54,6 +54,7 @@ type Model struct {
 	nodeCount int
 	nodes     []nodeState
 	cell      int             // focused cell of the node grid: row*3 + column
+	inList    bool            // the node screen's checklist has the focus, not a field
 	stepSel   int             // checklist step shown in full (0-based; -1 = the one that fixes a failed check)
 	note      string          // one-line result of the last "save checklist"
 	focus     int             // focused settings field
@@ -65,9 +66,9 @@ type Model struct {
 	latestErr      string
 	resume         *install.State
 
-	// phasePreflight
-	facts  *install.Facts
-	checks []install.Check
+	// phasePreflight: one entry per node, nil until that node's checks are in
+	facts  []*install.Facts
+	checks [][]install.Check
 
 	// phaseInstall
 	engine   *install.Engine
@@ -196,8 +197,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		m.busy = ""
-		m.facts, m.checks = msg.facts, msg.checks
+		if msg.idx < len(m.checks) {
+			m.facts[msg.idx], m.checks[msg.idx] = msg.facts, msg.checks
+		}
+		if m.preflightDone() {
+			m.busy = ""
+		}
 		return m, nil
 
 	case stepDoneMsg:
@@ -309,11 +314,8 @@ func (m Model) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			if resume != nil {
 				s = resume.Settings
 			}
-			m.phase, m.checks, m.facts = phasePreflight, nil, nil
-			m.busy = "Running pre-install checks on " + s.Host + " …"
-			ctx, cancel := context.WithCancel(context.Background())
-			m.cancel = cancel
-			return m, preflightCmd(ctx, 0, m.client, s, resume != nil)
+			m.phase = phasePreflight
+			return m.startPreflight(s, "Running")
 		}
 		editField(&m.settingsFields[m.focus], k)
 		return m, nil
@@ -327,10 +329,9 @@ func (m Model) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			if m.resume != nil {
 				s = m.resume.Settings
 			}
-			m.busy = "Re-running pre-install checks …"
-			return m, preflightCmd(context.Background(), 0, m.client, s, m.resume != nil)
+			return m.startPreflight(s, "Re-running")
 		case isEnter(k):
-			if install.Blocking(m.checks) {
+			if !m.preflightDone() || m.preflightBlocked() {
 				m.err = "fix the failed checks first (r to re-run)"
 				return m, nil
 			}
@@ -386,7 +387,7 @@ func defaultSettings(host, latest, latestErr string) []field {
 	return []field{
 		{label: "Cluster name", value: name, hint: "local name; the config is saved as ~/.garage-installer/clusters/<name>.json"},
 		{label: "Workdir", value: "~/garage", hint: "on the node, inside the service user's home: compose, garage.toml, data, meta"},
-		{label: "Capacity (GiB)", value: "100", hint: "storage capacity assigned to this node in the layout"},
+		{label: "Capacity (GiB)", value: "100", hint: "storage capacity assigned to each node in the layout"},
 		versionField(latest, latestErr),
 		{label: "S3 region", value: install.DefaultRegion, hint: "the region S3 clients sign with (garage.toml s3_region); us-east-1 suits most clients"},
 	}
@@ -435,20 +436,66 @@ func (m Model) validateSettings() (install.Settings, *install.State, error) {
 	if err != nil {
 		return s, nil, err
 	}
-	if st != nil && (st.Settings.Host != s.Host || st.Settings.SSHUser != s.SSHUser) {
-		return s, nil, fmt.Errorf("an unfinished install named %q targets %s@%s; choose another name", s.ClusterName, st.Settings.SSHUser, st.Settings.Host)
+	if st != nil && !st.SameNodes(s.SSHUser, m.hosts()) {
+		return s, nil, fmt.Errorf("an unfinished install named %q targets %s on %s; choose another name", s.ClusterName, st.Settings.SSHUser, strings.Join(st.Hosts(), ", "))
 	}
 	return s, st, nil
+}
+
+// hosts lists the SSH hosts of the nodes being installed.
+func (m Model) hosts() []string {
+	var h []string
+	for _, n := range m.nodes {
+		host, _ := n.trimmed()
+		h = append(h, host)
+	}
+	return h
+}
+
+// startPreflight runs the pre-install checks on every node at once.
+func (m Model) startPreflight(s install.Settings, verb string) (tea.Model, tea.Cmd) {
+	m.facts, m.checks = make([]*install.Facts, len(m.nodes)), make([][]install.Check, len(m.nodes))
+	m.busy = verb + " pre-install checks on " + strings.Join(m.hosts(), " and ") + " …"
+	ctx, cancel := context.WithCancel(context.Background())
+	m.cancel = cancel
+	var cmds []tea.Cmd
+	for i, host := range m.hosts() {
+		node := s
+		node.Host = host
+		cmds = append(cmds, preflightCmd(ctx, i, m.nodes[i].client, node, m.resume != nil))
+	}
+	return m, tea.Batch(cmds...)
+}
+
+func (m Model) preflightDone() bool {
+	for _, f := range m.facts {
+		if f == nil {
+			return false
+		}
+	}
+	return len(m.facts) > 0
+}
+
+func (m Model) preflightBlocked() bool {
+	for _, c := range m.checks {
+		if install.Blocking(c) {
+			return true
+		}
+	}
+	return false
 }
 
 func (m Model) beginInstall() (tea.Model, tea.Cmd) {
 	st := m.resume
 	if st == nil {
 		var err error
-		st, err = install.NewState(m.settings(), m.facts, m.client.RemoteIP())
+		st, err = install.NewState(m.settings(), m.facts[0], m.nodes[0].client.RemoteIP())
 		if err != nil {
 			m.err = err.Error()
 			return m, nil
+		}
+		for i := 1; i < len(m.nodes); i++ {
+			st.AddPeer(m.hosts()[i], st.Settings.SSHUser, m.facts[i], m.nodes[i].client.RemoteIP())
 		}
 		if err := st.Save(); err != nil {
 			m.err = "saving install state: " + err.Error()
@@ -456,10 +503,19 @@ func (m Model) beginInstall() (tea.Model, tea.Cmd) {
 		}
 	} else {
 		// Keep the original secrets; refresh what was detected.
-		st.Facts = *m.facts
+		st.Facts = *m.facts[0]
+		for i := range st.Peers {
+			st.Peers[i].Facts = *m.facts[i+1]
+		}
 	}
-	m.client.DockerBin, m.client.DockerHost = st.Facts.DockerBin, st.Facts.DockerHost
+	for i, n := range m.nodes {
+		n.client.DockerBin, n.client.DockerHost = m.facts[i].DockerBin, m.facts[i].DockerHost
+	}
+	m.client = m.nodes[0].client
 	m.engine = &install.Engine{Conn: m.client, Garage: garage.New(m.client), State: st}
+	for _, n := range m.nodes[1:] {
+		m.engine.Peers = append(m.engine.Peers, install.Peer{Conn: n.client, Garage: garage.New(n.client)})
+	}
 	m.steps = m.engine.Steps()
 	m.stepIdx = 0
 	m.phase = phaseInstall
@@ -538,9 +594,15 @@ func (m Model) footerHint() string {
 	case phaseType:
 		return "[1] [2] [3] nodes  [↑↓] choose  [enter] next  [esc] menu"
 	case phaseNodes:
-		return "[tab/↑↓] cell  [←→] OS  [pgup/pgdn] step  [ctrl+s] save all steps  [enter] connect  [esc] back"
+		if m.inList {
+			return "[↑↓] step  [tab] next  [shift+tab/esc] back to the fields  [ctrl+s] save all steps  [enter] connect"
+		}
+		return "[tab] next field, then the checklist  [↑↓] field  [←→] OS  [enter] connect  [esc] back"
 	case phaseReady:
-		return "[enter] continue  [r] check again  [pgup/pgdn] step  [ctrl+s] save steps  [esc] back"
+		if !m.working() && m.problem() {
+			return "[↑↓] step  [r] check again  [ctrl+s] save all steps  [esc] back"
+		}
+		return "[enter] continue  [r] check again  [ctrl+s] save steps  [esc] back"
 	case phaseSettings:
 		return "[tab/↑↓] field  [enter] next  [esc] back"
 	case phasePreflight:
@@ -598,13 +660,24 @@ func (m Model) viewPreflight() string {
 		title += " (resuming an unfinished install)"
 	}
 	b.WriteString(style.Title.Render(title) + "\n\n")
-	for _, c := range m.checks {
-		b.WriteString(fmt.Sprintf("%s  %-20s %s\n", statusStyle(c.Status).Render(fmt.Sprintf("%-4s", c.Status)), c.Name, c.Detail))
-		if c.Fix != "" && (c.Status == install.Fail || c.Status == install.Warn) {
-			b.WriteString(style.Dim.Render("      → "+c.Fix) + "\n")
+	for i, checks := range m.checks {
+		if len(m.checks) > 1 {
+			if i > 0 {
+				b.WriteString("\n")
+			}
+			b.WriteString(style.Title.Render(fmt.Sprintf("Node %d  %s", i+1, m.hosts()[i])) + "\n")
+			if checks == nil {
+				b.WriteString(style.Dim.Render("  checking …") + "\n")
+			}
+		}
+		for _, c := range checks {
+			b.WriteString(fmt.Sprintf("%s  %-20s %s\n", statusStyle(c.Status).Render(fmt.Sprintf("%-4s", c.Status)), c.Name, c.Detail))
+			if c.Fix != "" && (c.Status == install.Fail || c.Status == install.Warn) {
+				b.WriteString(style.Dim.Render("      → "+c.Fix) + "\n")
+			}
 		}
 	}
-	if len(m.checks) > 0 && !install.Blocking(m.checks) {
+	if m.preflightDone() && !m.preflightBlocked() {
 		b.WriteString("\n" + style.OK.Render("All required checks passed."))
 	}
 	return strings.TrimRight(b.String(), "\n")
@@ -615,16 +688,25 @@ func (m Model) viewConfirm() string {
 	if m.resume != nil {
 		s = m.resume.Settings
 	}
-	f := m.facts
-	return style.Title.Render("6 · Ready to install") + "\n\n" +
-		fmt.Sprintf("  Cluster        %s (single node, replication factor 1)\n", s.ClusterName) +
-		fmt.Sprintf("  Node           %s@%s  (%s/%s, Docker %s, %s)\n", s.SSHUser, s.Host, f.Platform.OS, f.Platform.Arch, f.Docker.ServerVersion, f.DockerKind) +
-		fmt.Sprintf("  Workdir        %s\n", f.Workdir) +
-		fmt.Sprintf("  Image          %s:%s, running as uid %d (not root)\n", install.Image, s.GarageVersion, f.Identity.UID) +
-		fmt.Sprintf("  Ports          3900 S3 · 3901 RPC · 3902 web · 3903 admin/metrics\n") +
-		fmt.Sprintf("  Capacity       %d GiB\n", s.CapacityGB) +
-		fmt.Sprintf("  Config file    ~/.garage-installer/clusters/%s.json (0600)\n\n", s.ClusterName) +
-		style.Dim.Render("New secrets are generated locally and sent to the node over SSH stdin only.\n~/.garage-installer/config.json (legacy-node-1/legacy-node-2) is never written.")
+	var b strings.Builder
+	b.WriteString(style.Title.Render("6 · Ready to install") + "\n\n")
+	kind, copies := "single node, replication factor 1", ""
+	if len(m.nodes) > 1 {
+		kind = fmt.Sprintf("%d nodes, replication factor %d", len(m.nodes), len(m.nodes))
+		copies = "  Availability   a copy of every object on each node; with one down, reads work and writes stop\n"
+	}
+	b.WriteString(fmt.Sprintf("  Cluster        %s (%s)\n", s.ClusterName, kind))
+	b.WriteString(copies)
+	for i, host := range m.hosts() {
+		f := m.facts[i]
+		b.WriteString(fmt.Sprintf("  Node           %s@%s  (%s/%s, Docker %s, %s), %s, uid %d\n", s.SSHUser, host, f.Platform.OS, f.Platform.Arch, f.Docker.ServerVersion, f.DockerKind, f.Workdir, f.Identity.UID))
+	}
+	b.WriteString(fmt.Sprintf("  Image          %s:%s, not run as root\n", install.Image, s.GarageVersion))
+	b.WriteString("  Ports          3900 S3 · 3901 RPC · 3902 web · 3903 admin/metrics\n")
+	b.WriteString(fmt.Sprintf("  Capacity       %d GiB per node\n", s.CapacityGB))
+	b.WriteString(fmt.Sprintf("  Config file    ~/.garage-installer/clusters/%s.json (0600)\n\n", s.ClusterName))
+	b.WriteString(style.Dim.Render("New secrets are generated locally and sent over SSH stdin only.\n~/.garage-installer/config.json (legacy-node-1/legacy-node-2) is never written."))
+	return b.String()
 }
 
 // viewInstall lists the steps with each one's status to its right: the
@@ -675,6 +757,16 @@ func (m Model) viewInstall(width int) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
+// viewEndpoints lists each node's S3 address.
+func (m Model) viewEndpoints() string {
+	var b strings.Builder
+	region := m.engine.State.Settings.S3Region()
+	for _, host := range m.engine.State.Hosts() {
+		b.WriteString(fmt.Sprintf("  S3 endpoint    %s   (region: %s)\n", style.Link.Render(fmt.Sprintf("http://%s:%d", host, install.Ports.S3)), region))
+	}
+	return b.String()
+}
+
 func renderLog(lines []string, n int) string {
 	if len(lines) > n {
 		lines = lines[len(lines)-n:]
@@ -691,7 +783,7 @@ func (m Model) viewDone(width int) string {
 	s := st.Settings
 	return style.OK.Render("✓ Garage is installed and healthy") + "\n\n" +
 		m.viewInstall(width) + "\n\n" +
-		fmt.Sprintf("  S3 endpoint    %s   (region: %s)\n", style.Link.Render(fmt.Sprintf("http://%s:%d", s.Host, install.Ports.S3)), s.S3Region()) +
+		m.viewEndpoints() +
 		fmt.Sprintf("  Admin API      %s\n", style.Link.Render(fmt.Sprintf("http://%s:%d", s.Host, install.Ports.Admin))) +
 		fmt.Sprintf("  Config file    %s\n", st.ClusterFile) +
 		fmt.Sprintf("  Admin token    %s\n", st.Secrets.AdminToken) +

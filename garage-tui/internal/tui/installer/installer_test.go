@@ -113,8 +113,9 @@ func TestNodesScreenShowsExactCommands(t *testing.T) {
 func TestTwoNodesAreEnteredOnOneScreen(t *testing.T) {
 	m := nodesScreen(t, 2)
 	m = send(t, m, typed("mac-node-1")...)
-	m = send(t, m, key(tea.KeyTab), key(tea.KeyTab), key(tea.KeyTab)) // host, user, OS of node 1 -> host of node 2
-	if m.cell != 3 {
+	// host, user, OS, node 1's checklist, then node 2's host
+	m = send(t, m, key(tea.KeyTab), key(tea.KeyTab), key(tea.KeyTab), key(tea.KeyTab))
+	if m.cell != 3 || m.inList {
 		t.Fatalf("cell = %d, want node 2's host (3)", m.cell)
 	}
 	m = send(t, m, typed("mac-node-2")...)
@@ -162,6 +163,71 @@ func TestStepNavigation(t *testing.T) {
 	long := nodesetup.StepText(nodesetup.Steps(m.setupParams(0))[2], 90, 4)
 	if !strings.Contains(long, "more lines: ctrl+s saves them all") {
 		t.Errorf("a long step should be cut short:\n%s", long)
+	}
+}
+
+// The checklist is reachable with Tab and walked with the arrows, on a
+// keyboard with no page keys.
+func TestChecklistTakesFocus(t *testing.T) {
+	m := nodesScreen(t, 2)
+	m = send(t, m, typed("mac-node-1")...)
+	tab, down, up := key(tea.KeyTab), key(tea.KeyDown), key(tea.KeyUp)
+	back := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+
+	m = send(t, m, tab, tab, tab)
+	if !m.inList || m.cell != 2 {
+		t.Fatalf("third tab: inList=%v cell=%d, want node 1's checklist", m.inList, m.cell)
+	}
+	if body, hint := m.Body(120), m.Hint(); !strings.Contains(body, "↑↓ to read each step") || !strings.Contains(hint, "[↑↓] step") || strings.Contains(body, "◂") {
+		t.Errorf("the list should look focused and no field should:\n%s\n%s", body, hint)
+	}
+	m = send(t, m, down, down)
+	if m.stepSel != 2 || m.cell != 2 || !strings.Contains(m.Body(120), "Step 3:") {
+		t.Errorf("arrows should walk the steps: stepSel=%d cell=%d", m.stepSel, m.cell)
+	}
+	m = send(t, m, up, up, up)
+	if m.stepSel != 0 {
+		t.Errorf("up past the first step: %d", m.stepSel)
+	}
+	m = send(t, m, typed("zzz")...)
+	if m.nodes[0].host != "mac-node-1" {
+		t.Errorf("typing in the list edited the host: %q", m.nodes[0].host)
+	}
+	m = send(t, m, key(tea.KeyEscape))
+	if m.inList || m.phase != phaseNodes || m.cell != 2 {
+		t.Errorf("esc should return to the field: inList=%v phase=%v cell=%d", m.inList, m.phase, m.cell)
+	}
+	// Back and forward around the lists.
+	m = send(t, m, tab, tab)
+	if m.inList || m.cell != 3 {
+		t.Fatalf("tab out of node 1's list: inList=%v cell=%d", m.inList, m.cell)
+	}
+	m = send(t, m, back)
+	if !m.inList || m.cell != 2 {
+		t.Errorf("shift+tab from node 2's host: inList=%v cell=%d", m.inList, m.cell)
+	}
+	m = send(t, m, back)
+	if m.inList || m.cell != 2 {
+		t.Errorf("shift+tab out of the list: inList=%v cell=%d", m.inList, m.cell)
+	}
+	m.cell, m.inList = 5, true
+	m = send(t, m, tab)
+	if m.inList || m.cell != 0 {
+		t.Errorf("tab from the last list should wrap: inList=%v cell=%d", m.inList, m.cell)
+	}
+}
+
+// With a failed check, the arrows walk the fixing steps.
+func TestReadyScreenArrowsWalkSteps(t *testing.T) {
+	m := readyScreen(t, 1)
+	m.nodes[0].checks = []install.Check{{Name: "Docker daemon", Status: install.Fail}}
+	if !strings.Contains(m.Hint(), "[↑↓] step") {
+		t.Fatalf("hint = %q", m.Hint())
+	}
+	before := m.Body(100)
+	m = send(t, m, key(tea.KeyUp))
+	if m.stepSel < 0 || m.Body(100) == before {
+		t.Errorf("up didn't move to another step: %d", m.stepSel)
 	}
 }
 
@@ -272,26 +338,65 @@ func TestReadyScreenWhenLoginFails(t *testing.T) {
 	}
 }
 
-// One node continues to Settings; two or more stop with a note until
-// the cluster install exists.
-func TestReadyContinuesOnlyForASingleNode(t *testing.T) {
-	m := readyScreen(t, 1)
-	if body := m.Body(100); !strings.Contains(body, "The node is ready.") {
-		t.Errorf("single node: %s", body)
+// One or two nodes continue to Settings; three stop with a note until the
+// installer builds that.
+func TestReadyContinuesForOneOrTwoNodes(t *testing.T) {
+	for n := 1; n <= 2; n++ {
+		m := readyScreen(t, n)
+		m = send(t, m, key(tea.KeyEnter))
+		if m.phase != phaseSettings {
+			t.Errorf("%d node(s): phase=%v err=%q, want settings", n, m.phase, m.err)
+		}
 	}
-	m = send(t, m, key(tea.KeyEnter))
-	if m.phase != phaseSettings {
-		t.Errorf("single node: phase=%v, want settings", m.phase)
-	}
-
-	m = readyScreen(t, 2)
-	body := m.Body(100)
-	if !strings.Contains(body, "All 2 nodes are ready.") || !strings.Contains(body, "isn't built yet") {
-		t.Errorf("two nodes ready:\n%s", body)
+	m := readyScreen(t, 3)
+	if body := m.Body(100); !strings.Contains(body, "All 3 nodes are ready.") || !strings.Contains(body, "isn't built yet") {
+		t.Errorf("three nodes ready:\n%s", body)
 	}
 	m = send(t, m, key(tea.KeyEnter))
 	if m.phase != phaseReady || !strings.Contains(m.err, "isn't built yet") {
-		t.Errorf("two nodes: phase=%v err=%q, want to stay with a not-built note", m.phase, m.err)
+		t.Errorf("three nodes: phase=%v err=%q, want to stay", m.phase, m.err)
+	}
+}
+
+// Pre-install checks wait for every node, show each, and confirm lists both.
+func TestTwoNodePreflightAndConfirm(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	m := readyScreen(t, 2)
+	m = send(t, m, key(tea.KeyEnter)) // settings
+	next, cmd := m.Update(key(tea.KeyEnter))
+	m = next.(Model)
+	if m.phase != phasePreflight || cmd == nil || len(m.checks) != 2 {
+		t.Fatalf("phase=%v checks=%d err=%q", m.phase, len(m.checks), m.err)
+	}
+	facts := &install.Facts{Platform: install.Platform{OS: "darwin", Arch: "arm64"}, Workdir: "/Users/garage/garage"}
+	feed := func(i int, st install.Status) {
+		next, _ := m.Update(preflightMsg{idx: i, facts: facts, checks: []install.Check{{Name: "Docker daemon", Status: st}}})
+		m = next.(Model)
+	}
+	feed(0, install.Pass)
+	if m.busy == "" || m.preflightDone() {
+		t.Error("one node's checks must not count as both")
+	}
+	m = send(t, m, key(tea.KeyEnter)) // ignored while busy
+	if m.phase != phasePreflight {
+		t.Fatalf("continued before node 2 was checked: %v", m.phase)
+	}
+	feed(1, install.Fail)
+	m = send(t, m, key(tea.KeyEnter))
+	if m.phase != phasePreflight || m.err == "" {
+		t.Errorf("a failed check on node 2 must block: phase=%v err=%q", m.phase, m.err)
+	}
+	feed(1, install.Pass)
+	m.err = ""
+	if body := m.Body(120); !strings.Contains(body, "Node 1  mac-node-1") || !strings.Contains(body, "Node 2  mac-node-2") {
+		t.Errorf("checks aren't shown per node:\n%s", body)
+	}
+	m = send(t, m, key(tea.KeyEnter))
+	body := m.Body(140)
+	for _, want := range []string{"2 nodes, replication factor 2", "garage@mac-node-1", "garage@mac-node-2", "reads work and writes stop", "per node"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("confirmation lacks %q:\n%s", want, body)
+		}
 	}
 }
 

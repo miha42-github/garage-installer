@@ -59,7 +59,7 @@ func usage() {
   garage-tui install
       Open the shell at Install.
 
-  garage-tui install --silent --host HOST [--user garage] [--cluster NAME]
+  garage-tui install --silent --host HOST [--host HOST2] [--user garage] [--cluster NAME]
                      [--workdir ~/garage] [--capacity 100] [--version latest]
                      [--region us-east-1]
       Install a single node without the TUI. Re-run the same command to resume.
@@ -185,8 +185,12 @@ func runInstall(args []string) int {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	fs.Usage = usage
 	silent := fs.Bool("silent", false, "install without the TUI")
-	host := fs.String("host", "", "SSH host or ~/.ssh/config alias of the node")
-	user := fs.String("user", "garage", "unprivileged service user on the node")
+	var hosts []string
+	fs.Func("host", "SSH host or ~/.ssh/config alias of a node; give it twice for two nodes", func(v string) error {
+		hosts = append(hosts, v)
+		return nil
+	})
+	user := fs.String("user", "garage", "unprivileged service user on every node")
 	cluster := fs.String("cluster", "", "cluster name (default: derived from --host)")
 	workdir := fs.String("workdir", "~/garage", "workdir on the node, inside the user's home")
 	capacity := fs.Int("capacity", 100, "capacity in GiB")
@@ -201,10 +205,15 @@ func runInstall(args []string) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	var host string
+	var peers []string
+	if len(hosts) > 0 {
+		host, peers = hosts[0], hosts[1:]
+	}
 	err := install.RunSilent(ctx, install.Settings{
-		ClusterName: *cluster, Host: *host, SSHUser: *user, Workdir: *workdir,
+		ClusterName: *cluster, Host: host, SSHUser: *user, Workdir: *workdir,
 		CapacityGB: *capacity, GarageVersion: *version, Region: *region,
-	}, os.Stdout)
+	}, peers, os.Stdout)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "garage-tui install:", err)
 		return 1

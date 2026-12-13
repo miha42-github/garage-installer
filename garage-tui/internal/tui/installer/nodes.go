@@ -45,7 +45,8 @@ func (n nodeState) trimmed() (host, user string) {
 	return strings.TrimSpace(n.host), strings.TrimSpace(n.user)
 }
 
-// maxNodes is the most the type screen offers.
+// maxNodes is the most the type screen offers; install.MaxNodes is what can
+// be installed.
 const maxNodes = 3
 
 // nodeCols: host, user, OS.
@@ -73,6 +74,7 @@ func (m *Model) ensureNodes() {
 		m.closeNodes(m.nodeCount)
 		m.nodes = m.nodes[:m.nodeCount]
 	}
+	m.resume, m.inList = nil, false
 	if m.cell >= len(m.nodes)*nodeCols {
 		m.cell = 0
 	}
@@ -105,6 +107,17 @@ func stepKey(k tea.KeyPressMsg) int {
 	case "pgdown", "ctrl+n":
 		return 1
 	case "pgup", "ctrl+p":
+		return -1
+	}
+	return 0
+}
+
+// arrowStep is stepKey for the arrows, on screens where nothing else uses them.
+func arrowStep(k tea.KeyPressMsg) int {
+	switch k.String() {
+	case "down", "j":
+		return 1
+	case "up", "k":
 		return -1
 	}
 	return 0
@@ -147,7 +160,7 @@ func (m Model) viewType() string {
 			b.WriteString(style.Dim.Render("  "+line) + "\n")
 		}
 	}
-	b.WriteString("\n" + style.Dim.Render("The next screens ask for each node, show its setup checklist and check it.\nInstalling two or three nodes isn't built yet; until it is, those screens\nprepare the nodes, and only a single node installs."))
+	b.WriteString("\n" + style.Dim.Render("The next screens ask for each node, show its setup checklist and check it.\nThree nodes can be prepared and checked, but not installed yet."))
 	return b.String()
 }
 
@@ -191,7 +204,7 @@ func (m Model) viewNodes(width int) string {
 		}{{"host", n.host, 22}, {"user", n.user, 12}, {"OS", n.os.Label(), 16}}
 		for c, cell := range cells {
 			val := cell.val
-			focused := m.cell == i*nodeCols+c
+			focused := !m.inList && m.cell == i*nodeCols+c
 			if focused && c < 2 {
 				val += "_"
 			}
@@ -209,7 +222,11 @@ func (m Model) viewNodes(width int) string {
 		b.WriteString("\n")
 	}
 	hints := []string{"SSH host name or ~/.ssh/config alias, e.g. linux-node", "the unprivileged service user from step 1 of the checklist", "which checklist to show; the node's real OS is detected after login"}
-	b.WriteString(style.Dim.Render("          "+hints[m.cell%nodeCols]) + "\n")
+	hint := hints[m.cell%nodeCols]
+	if m.inList {
+		hint = ""
+	}
+	b.WriteString(style.Dim.Render("          "+hint) + "\n")
 
 	steps := nodesetup.Steps(m.setupParams(row))
 	sel := clampStep(m.stepSel, len(steps))
@@ -217,20 +234,30 @@ func (m Model) viewNodes(width int) string {
 	if m.nodeCount > 1 {
 		who = fmt.Sprintf("node %d", row+1)
 	}
-	b.WriteString("\n" + style.Title.Render("Preparing "+who+" ("+m.nodes[row].os.Label()+"), one time, by an admin:") + "\n")
+	heading := style.Title.Render("Preparing " + who + " (" + m.nodes[row].os.Label() + "), one time, by an admin:")
+	if m.inList {
+		heading += "  " + style.Active.Render("↑↓ to read each step")
+	} else {
+		heading += "  " + style.Dim.Render("tab to reach this list")
+	}
+	b.WriteString("\n" + heading + "\n")
 	for i, s := range steps {
 		opt := ""
 		if s.Optional {
 			opt = style.Dim.Render("  (optional)")
 		}
-		if i == sel {
+		switch {
+		case i == sel && m.inList:
 			b.WriteString(style.Active.Render(fmt.Sprintf("▸ %d. %s", s.N, s.Title)) + opt + "\n")
-		} else {
+		case i == sel:
+			// Marks the step shown below without looking focused.
+			b.WriteString(style.Title.Render(fmt.Sprintf("  %d. %s", s.N, s.Title)) + opt + "\n")
+		default:
 			b.WriteString(fmt.Sprintf("  %d. %s%s\n", s.N, s.Title, opt))
 		}
 	}
 	b.WriteString("\n" + style.Text.Render(nodesetup.StepText(steps[sel], width-2, stepDetailLines)) + "\n")
-	b.WriteString("\n" + style.Dim.Render("[pgup/pgdn] other steps · [ctrl+s] saves every step for every node, with its host, user and your\nworkstation's key filled in, to ~/.garage-installer/ · garage-tui never runs these or uses sudo.\nAlready done? Press enter: the next screen connects to each node and checks it."))
+	b.WriteString("\n" + style.Dim.Render("[ctrl+s] saves every step for every node, with its host, user and your\nworkstation's key filled in, to ~/.garage-installer/ · garage-tui never runs these or uses sudo.\nAlready done? Press enter: the next screen connects to each node and checks it."))
 	return b.String()
 }
 
@@ -239,25 +266,55 @@ func (m Model) handleNodesKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.saveGuides(), nil
 	}
 	m.note = ""
+	row, total := m.cell/nodeCols, len(m.nodes)*nodeCols
+	steps := len(nodesetup.Steps(m.setupParams(row)))
 	if d := stepKey(k); d != 0 {
-		m.stepSel = clampStep(m.stepSel+d, len(nodesetup.Steps(m.setupParams(m.cell/nodeCols))))
+		m.stepSel = clampStep(m.stepSel+d, steps)
 		return m, nil
 	}
-	total := len(m.nodes) * nodeCols
+	if isEnter(k) {
+		return m.connectAll()
+	}
+	// Tab order is each node's fields, then its checklist.
+	if m.inList {
+		switch k.String() {
+		case "up", "k":
+			m.stepSel = clampStep(m.stepSel-1, steps)
+		case "down", "j":
+			m.stepSel = clampStep(m.stepSel+1, steps)
+		case "tab":
+			m.inList, m.cell, m.stepSel = false, (row+1)*nodeCols%total, 0
+		case "shift+tab", "esc":
+			m.inList = false
+		}
+		return m, nil
+	}
 	switch k.String() {
-	case "tab", "down":
+	case "tab":
+		if m.cell%nodeCols == nodeCols-1 {
+			m.inList = true
+		} else {
+			m.cell, m.stepSel = m.cell+1, 0
+		}
+		return m, nil
+	case "shift+tab":
+		if m.cell%nodeCols == 0 {
+			// Back into the previous node's checklist.
+			m.cell, m.inList, m.stepSel = (m.cell+total-1)%total, true, 0
+		} else {
+			m.cell, m.stepSel = m.cell-1, 0
+		}
+		return m, nil
+	case "down":
 		m.cell, m.stepSel = (m.cell+1)%total, 0
 		return m, nil
-	case "shift+tab", "up":
+	case "up":
 		m.cell, m.stepSel = (m.cell+total-1)%total, 0
 		return m, nil
 	}
 	if isEsc(k) {
 		m.phase = phaseType
 		return m, nil
-	}
-	if isEnter(k) {
-		return m.connectAll()
 	}
 	n := &m.nodes[m.cell/nodeCols]
 	switch m.cell % nodeCols {
@@ -340,7 +397,7 @@ func (m Model) connectAll() (tea.Model, tea.Cmd) {
 		host, user := n.trimmed()
 		cmds = append(cmds, connectCmd(i, host, user))
 	}
-	m.phase, m.stepSel = phaseReady, -1
+	m.phase, m.stepSel, m.inList = phaseReady, -1, false
 	return m, tea.Batch(cmds...)
 }
 
@@ -467,12 +524,15 @@ func (m Model) viewReady(width int) string {
 			if m.nodeCount > 1 {
 				who = fmt.Sprintf(" for node %d", i+1)
 			}
-			b.WriteString("\n" + style.Text.Render(nodesetup.StepText(steps[sel], width-2, stepDetailLines)) + "\n")
-			b.WriteString("\n" + style.Dim.Render("Do the step"+who+", then press r. [pgup/pgdn] other steps · [ctrl+s] saves every step, filled in."))
+			b.WriteString("\n" + style.Dim.Render(fmt.Sprintf("Step %d of %d%s", sel+1, len(steps), who)) + "\n")
+			b.WriteString(style.Text.Render(nodesetup.StepText(steps[sel], width-2, stepDetailLines)) + "\n")
+			b.WriteString("\n" + style.Dim.Render("Do the step"+who+", then press r. [↑↓] other steps · [ctrl+s] saves every step, filled in."))
 		}
-	case m.nodeCount > 1:
+	case m.nodeCount > install.MaxNodes:
 		b.WriteString("\n" + style.OK.Render(fmt.Sprintf("All %d nodes are ready.", m.nodeCount)) + "\n" +
-			style.Dim.Render("Installing two or more nodes isn't built yet. Nothing more to do here."))
+			style.Dim.Render("Installing three nodes isn't built yet. Nothing more to do here."))
+	case m.nodeCount > 1:
+		b.WriteString("\n" + style.OK.Render(fmt.Sprintf("All %d nodes are ready.", m.nodeCount)))
 	default:
 		b.WriteString("\n" + style.OK.Render("The node is ready."))
 	}
@@ -483,14 +543,14 @@ func (m Model) handleReadyKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case k.String() == "ctrl+s":
 		return m.saveGuides(), nil
-	case stepKey(k) != 0:
+	case stepKey(k) != 0 || arrowStep(k) != 0:
 		if m.problem() {
 			_, steps, s := m.fixStep()
 			cur := s - 1
 			if m.stepSel >= 0 {
 				cur = m.stepSel
 			}
-			m.stepSel = clampStep(cur+stepKey(k), len(steps))
+			m.stepSel = clampStep(cur+stepKey(k)+arrowStep(k), len(steps))
 		}
 	case isEsc(k):
 		m.phase, m.err, m.note, m.stepSel = phaseNodes, "", "", 0
@@ -514,8 +574,8 @@ func (m Model) handleReadyKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case m.working():
 		case m.problem():
 			m.err = "finish the failed steps first, then press r to check again"
-		case m.nodeCount > 1:
-			m.err = "installing two or more nodes isn't built yet; the nodes are ready for it"
+		case m.nodeCount > install.MaxNodes:
+			m.err = "installing three nodes isn't built yet; the nodes are ready for it"
 		default:
 			m.err, m.note = "", ""
 			m.client = m.nodes[0].client

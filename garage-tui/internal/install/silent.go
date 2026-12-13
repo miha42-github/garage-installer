@@ -17,11 +17,15 @@ import (
 // the TUI, printed as plain lines, with no prompts. Secrets are never
 // printed; they're in the cluster file it reports at the end. A failed
 // or interrupted run can be resumed by running the same command again.
-func RunSilent(ctx context.Context, s Settings, out io.Writer) error {
+func RunSilent(ctx context.Context, s Settings, peers []string, out io.Writer) error {
 	p := func(format string, args ...any) { fmt.Fprintf(out, format+"\n", args...) }
 
 	if s.Host == "" {
 		return errors.New("--host is required")
+	}
+	hosts := append([]string{s.Host}, peers...)
+	if err := CheckHosts(hosts); err != nil {
+		return err
 	}
 	if s.ClusterName == "" {
 		s.ClusterName = DefaultClusterName(s.Host)
@@ -54,47 +58,73 @@ func RunSilent(ctx context.Context, s Settings, out io.Writer) error {
 		return err
 	}
 	if st != nil {
-		if st.Settings.Host != s.Host || st.Settings.SSHUser != s.SSHUser {
-			return fmt.Errorf("an unfinished install named %q targets %s@%s; use --cluster to pick another name", s.ClusterName, st.Settings.SSHUser, st.Settings.Host)
+		if !st.SameNodes(s.SSHUser, hosts) {
+			return fmt.Errorf("an unfinished install named %q targets %s on %s; use --cluster to pick another name", s.ClusterName, st.Settings.SSHUser, strings.Join(st.Hosts(), ", "))
 		}
 		p("resuming the install of %s started %s", s.ClusterName, st.StartedAt.Local().Format("2006-01-02 15:04"))
 		s = st.Settings
 	}
 
-	p("connecting to %s@%s", s.SSHUser, s.Host)
-	client, err := sshexec.NewClient(s.Host, 0, s.SSHUser)
-	if err != nil {
-		return err
-	}
-	defer client.Close()
-
-	p("pre-install checks:")
-	facts, checks := Preflight(ctx, client, s, Options{Resuming: st != nil})
-	for _, c := range checks {
-		p("  %-4s  %-20s %s", c.Status, c.Name, c.Detail)
-		if c.Fix != "" && (c.Status == Fail || c.Status == Warn) {
-			p("        → %s", c.Fix)
+	// Every node passes its checks before anything is written to any.
+	var clients []*sshexec.Client
+	var found []*Facts
+	defer func() {
+		for _, c := range clients {
+			_ = c.Close()
 		}
+	}()
+	blocked := false
+	for _, host := range hosts {
+		p("connecting to %s@%s", s.SSHUser, host)
+		client, err := sshexec.NewClient(host, 0, s.SSHUser)
+		if err != nil {
+			return err
+		}
+		clients = append(clients, client)
+
+		p("pre-install checks on %s:", host)
+		node := s
+		node.Host = host
+		facts, checks := Preflight(ctx, client, node, Options{Resuming: st != nil})
+		for _, c := range checks {
+			p("  %-4s  %-20s %s", c.Status, c.Name, c.Detail)
+			if c.Fix != "" && (c.Status == Fail || c.Status == Warn) {
+				p("        → %s", c.Fix)
+			}
+		}
+		found = append(found, facts)
+		blocked = blocked || Blocking(checks)
 	}
-	if Blocking(checks) {
+	if blocked {
 		return errors.New("pre-install checks failed; nothing was changed")
 	}
 
 	if st == nil {
-		if st, err = NewState(s, facts, client.RemoteIP()); err != nil {
+		if st, err = NewState(s, found[0], clients[0].RemoteIP()); err != nil {
 			return err
 		}
+		for i := 1; i < len(hosts); i++ {
+			st.AddPeer(hosts[i], s.SSHUser, found[i], clients[i].RemoteIP())
+		}
 	} else {
-		st.Facts = *facts
+		st.Facts = *found[0]
+		for i := range st.Peers {
+			st.Peers[i].Facts = *found[i+1]
+		}
 	}
 	if err := st.Save(); err != nil {
 		return fmt.Errorf("saving install state: %w", err)
 	}
 
-	client.DockerBin, client.DockerHost = st.Facts.DockerBin, st.Facts.DockerHost
-	e := &Engine{Conn: client, Garage: garage.New(client), State: st, Log: func(l string) { p("        %s", l) }}
+	for i, c := range clients {
+		c.DockerBin, c.DockerHost = found[i].DockerBin, found[i].DockerHost
+	}
+	e := &Engine{Conn: clients[0], Garage: garage.New(clients[0]), State: st, Log: func(l string) { p("        %s", l) }}
+	for _, c := range clients[1:] {
+		e.Peers = append(e.Peers, Peer{Conn: c, Garage: garage.New(c)})
+	}
 	steps := e.Steps()
-	p("installing Garage %s on %s (cluster %s):", s.GarageVersion, s.Host, s.ClusterName)
+	p("installing Garage %s on %s (cluster %s):", s.GarageVersion, strings.Join(hosts, " and "), s.ClusterName)
 	for i, step := range steps {
 		p("  [%d/%d] %s", i+1, len(steps), step.Title)
 		if err := step.Run(ctx, e); err != nil {
@@ -107,8 +137,13 @@ func RunSilent(ctx context.Context, s Settings, out io.Writer) error {
 	}
 	p("")
 	p("Garage is installed and healthy.")
-	p("  S3 endpoint   http://%s:%d   (region: %s)", s.Host, Ports.S3, s.S3Region())
+	for _, h := range hosts {
+		p("  S3 endpoint   http://%s:%d   (region: %s)", h, Ports.S3, s.S3Region())
+	}
 	p("  Admin API     http://%s:%d", s.Host, Ports.Admin)
+	if len(hosts) > 1 {
+		p("  Writes need both nodes up; reads continue with one.")
+	}
 	p("  Config file   %s  (holds the admin token; mode 0600)", st.ClusterFile)
 	p("  Dashboard     garage-tui -cluster %s", s.ClusterName)
 	return nil

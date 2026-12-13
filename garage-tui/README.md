@@ -7,7 +7,7 @@ runtime dependencies. For why it's Go and not another Deno UI, see
 [`../NEW_TUI_PLAN.md`](../NEW_TUI_PLAN.md).
 
 **Status (v0.2.0):** a complete **single-node** deployment on Ubuntu Linux
-or macOS with Colima. Growing a single node to two nodes is next (Phase 3, Stage C). The
+or macOS with Colima. Two-node clusters can be installed, or grown from a single node; upgrading in place is next (Phase 3, Stage C). The
 Deno wizard one level up still installs the original two-node
 Ubuntu/Debian cluster, and garage-tui can monitor and manage that cluster
 too.
@@ -180,6 +180,17 @@ Filter examples: `Put` matches any text column containing "put";
 `endpoint:=PutObject` is an exact match; `p95:>10ms req:>=1` compares
 numbers in the column's units; `!bucket:tmp` negates. A space means AND
 and a comma means OR.
+
+### Installing two nodes
+
+In the TUI, choose two nodes on the first screen. Headless, give `--host` twice:
+
+```bash
+garage-tui install --silent --host NODE1 --host NODE2 --capacity 10 [--version v2.1.0]
+```
+
+Both nodes must pass the checks before anything is written. Each gets its own
+zone, so every object has a copy on both. Three nodes can't be installed yet.
 
 ### Growing one node to two
 
