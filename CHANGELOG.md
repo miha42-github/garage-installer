@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `examples/web-ui/`, a browser interface for a cluster.
-- A documentation check on pull requests.
+- Checks on pull requests: formatting, `go vet`, the tests and the documentation.
 
 ### Removed
 - The Deno wizard's guides (they remain in the v0.1.2 tag).

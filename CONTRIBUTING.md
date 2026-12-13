@@ -49,7 +49,8 @@ cd garage-tui && make test
 cd garage-tui && make vet fmt
 ```
 
-`make fmt` lists files that need `gofmt`.
+`make fmt` lists files that need `gofmt`. Formatting, `go vet` and the tests run
+on every pull request.
 
 ## Checks on documentation
 

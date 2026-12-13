@@ -191,7 +191,8 @@ Found while reading, and fixed:
 - **E** `CONTRIBUTING.md`, `CLAUDE.md`, the roadmap and `.claude/commands/`
   rewritten for Go; workflow actions updated. `.claude/settings.json` still
   lists wizard commands.
-- **F** `scripts/check_docs.py`, run on each pull request.
+- **F** `scripts/check_docs.py`, run on each pull request. A second workflow
+  checks Go formatting, vet and tests on pull requests and on `main`.
 
 ### Not verified
 
