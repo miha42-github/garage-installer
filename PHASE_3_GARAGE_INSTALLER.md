@@ -503,7 +503,7 @@ The target is the running legacy-node-1/legacy-node-2 cluster, run as `mediumroa
 | **D1** | **Adopt the legacy cluster** (§16.3): a new cluster file, `config.json` untouched and backed up. *Done 2026-12-13 (§12).* | `garage-tui -cluster <name>` shows the same cluster as the no-flag default; `config.json` SHA-256 unchanged. |
 | **D2** | **Upgrade legacy-node-1/legacy-node-2 to 2.6** in place, using C5's operation. *Done 2026-12-13 (§12).* | Both on 2.6, healthy, objects readable and writable, keys unchanged. |
 | **D3** | **Prepare the third node:** `mediumroast` and Docker on legacy-node-3; configurable ports and container name (D11, §16.6); a throwaway three-node trial on non-standard ports beside the running cluster | Trial healthy; install, uninstall, monitoring and the failure test work; the legacy containers, ports and data are untouched, checked before and after. |
-| **D4** | **Extend to three nodes** (§16.4): join legacy-node-3 to the running cluster | Three healthy nodes; resync finished; the replication-factor decision (§16.4) carried out. |
+| **D4** | **Extend to three nodes** (§16.4): join legacy-node-3 to the running cluster. *Done 2026-12-13 (§12).* | Three healthy nodes; resync finished; the replication-factor decision (§16.4) carried out. |
 | **D5** | Three-node failure test (§13.4) and the D6 `consistency_mode` choice | Results in §12; §5 and §13 corrected if needed. |
 
 ### Stage E: TLS (optional, last)
@@ -693,6 +693,8 @@ Garage stopped on `mac-node-2`; everything asked through `mac-node-1`.
 **Rehearsal 1 (mac pair + legacy-node-3, 2 → 3, 2026-12-13).** Succeeded: 208/208 test objects matched by checksum through each of the three nodes. The copy waited about 10 minutes before starting: Garage delays a fetch by 2 × `rpc_timeout`. Fixed since: the joining node gets `rpc_timeout_msec = 30000` until it has caught up. Also added: every key's write permission is removed for the run, so clients can't change what the final check compares. `upgrade` has the same exposure to writes during its check and doesn't do this yet.
 
 **Rehearsal 2 (same nodes, 2026-12-13), with both fixes.** The finished run was undone with `--rollback` (checkpoint rebuilt from the nodes' backups), rerun, interrupted during the copy and resumed. While paused: 208/208 objects read and uploads and deletes refused (AccessDenied) through every node. The fetch began about 60 s after the new node started. Afterwards writes worked again, 208/208 matched and the short timeout was gone. After rehearsal 1, with each node stopped in turn, the other two read all 208 objects and took writes, and the stopped node served those writes on return.
+
+**D4: the legacy cluster extended to three nodes (2026-12-13).** `add-node` added legacy-node-3; all 14 steps passed on the first run, with no rollback. 1106 blocks copied. Afterwards: all three nodes healthy, 256/256 partitions, resync queues empty, `replication_factor = 3` everywhere; the three buckets matched the off-cluster backup in object count and size; the key's write permission was back; the application was being served with no refused requests. Not measured: the length of the outage. Not checked: object contents against the backup's checksums, and a node-down test on this cluster.
 
 **Goal: command line and TUI parity.** Every operation should be available both ways. Today `add-node`, `upgrade` and `adopt` are command line only; their TUI screens follow once the steps are proven.
 
