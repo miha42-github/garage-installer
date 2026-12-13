@@ -1,4 +1,7 @@
 # Contributing to Garage Installer
+> **garage-tui (Go, in `garage-tui/`) is the project now.** See
+> [`garage-tui/README.md`](garage-tui/README.md) for building and testing. The
+> Deno instructions below are for the retired wizard.
 
 Thank you for your interest in contributing to the Garage Installer project! This document provides guidelines and information for contributors.
 

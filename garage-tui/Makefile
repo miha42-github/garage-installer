@@ -6,13 +6,16 @@
 BINARY  := garage-tui
 DIST    := dist
 
-.PHONY: build build-linux build-macos build-macos-arm64 build-windows build-all test vet fmt clean
+.PHONY: build build-linux build-linux-arm64 build-macos build-macos-arm64 build-windows build-all test vet fmt clean
 
 build:
 	go build -o $(BINARY) .
 
 build-linux:
 	GOOS=linux GOARCH=amd64 go build -o $(DIST)/$(BINARY)-linux-x64 .
+
+build-linux-arm64:
+	GOOS=linux GOARCH=arm64 go build -o $(DIST)/$(BINARY)-linux-arm64 .
 
 build-macos:
 	GOOS=darwin GOARCH=amd64 go build -o $(DIST)/$(BINARY)-macos-x64 .
@@ -23,7 +26,7 @@ build-macos-arm64:
 build-windows:
 	GOOS=windows GOARCH=amd64 go build -o $(DIST)/$(BINARY)-windows-x64.exe .
 
-build-all: build-linux build-macos build-macos-arm64 build-windows
+build-all: build-linux build-linux-arm64 build-macos build-macos-arm64 build-windows
 
 test:
 	go test ./... -race

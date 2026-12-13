@@ -1,10 +1,9 @@
 #!/usr/bin/env -S deno run --allow-all
 /**
- * Garage Cluster Installer (DEPRECATED: use garage-tui, in garage-tui/)
+ * Garage Cluster Installer (RETIRED: use garage-tui, in garage-tui/)
  * 
  * Interactive wizard for deploying a two-node Garage S3-compatible
- * object storage cluster using Docker. Kept, fixes only, for the clusters
- * it has installed until garage-tui can take them over.
+ * object storage cluster using Docker. No further releases or fixes.
  * 
  * Usage: 
  *   ./garage-installer          # Install Garage cluster
@@ -36,9 +35,9 @@ function shouldRunTUI(): boolean {
 }
 
 function printDeprecationNotice() {
-  console.log(yellow(bold("  ⚠ DEPRECATED")) + yellow(": this Deno wizard gets fixes only, no new features."));
+  console.log(yellow(bold("  ⚠ RETIRED")) + yellow(": this Deno wizard gets no further releases or fixes."));
   console.log(yellow("    Use garage-tui for new clusters: https://github.com/miha42-github/garage-installer/releases/latest"));
-  console.log(yellow("    garage-tui can already monitor and manage the clusters this wizard installed."));
+  console.log(yellow("    For a cluster this wizard installed, run: garage-tui adopt --name NAME --user USER"));
   console.log();
 }
 

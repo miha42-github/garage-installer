@@ -6,11 +6,9 @@ clusters over SSH. It is a separate Go module, written in
 runtime dependencies. For why it's Go and not another Deno UI, see
 [`../NEW_TUI_PLAN.md`](../NEW_TUI_PLAN.md).
 
-**Status (v0.2.0):** a complete **single-node** deployment on Ubuntu Linux
-or macOS with Colima. Two-node clusters can be installed, or grown from a single node; upgrading in place is next (Phase 3, Stage C). The
-Deno wizard one level up still installs the original two-node
-Ubuntu/Debian cluster, and garage-tui can monitor and manage that cluster
-too.
+garage-tui is this repository's tool; the Deno wizard one level up is retired.
+Clusters of one to three nodes, on Ubuntu Linux (Docker) or macOS (Colima). For
+an overview and quick start, see the [main README](../README.md).
 
 ## What it does
 
@@ -19,10 +17,11 @@ content pane.
 
 | Section | What it does |
 |---|---|
-| **Clusters** | Picks the cluster that Monitor, Manage and Uninstall work on. These are the clusters garage-tui installed (`~/.garage-installer/clusters/<name>.json`), plus the wizard's cluster (`~/.garage-installer/config.json`, shown as `legacy`). |
-| **Install** | Installs Garage on one node: SSH and user checks, pre-install checks, then compose up and layout. The checks run one at a time, and if a check fails it shows the fix. |
+| **Clusters** | Picks the cluster that Monitor, Manage and Uninstall work on. These are the clusters garage-tui installed or adopted (`~/.garage-installer/clusters/<name>.json`), plus the wizard's cluster (`~/.garage-installer/config.json`, shown as `legacy`). |
+| **Install** | Installs Garage on one or two nodes: SSH and user checks, pre-install checks, then compose up and layout. The checks run one at a time, and if a check fails it shows the fix. |
 | **Monitor** | Live health, from Garage's admin API and Prometheus `/metrics`, plus host stats. |
 | **Manage** | Buckets and keys. |
+| **Maintain** | Upgrade Garage, add a node, turn HTTPS on or off, adopt a wizard cluster. |
 | **Uninstall** | Stops and removes a cluster that garage-tui installed, optionally deleting its data. |
 
 ### Install
@@ -81,8 +80,8 @@ type the exact name.
 ### Maintain
 
 Changes to an installed cluster, run by the same code as the commands below:
-upgrade Garage, add a node (one to two, or two to three), and adopt a Deno wizard
-cluster. A change shows its plan and waits for the cluster name to be typed. An
+upgrade Garage, add a node (one to two, or two to three), turn HTTPS on or off,
+and adopt a Deno wizard cluster. A change shows its plan and waits for the cluster name to be typed. An
 unfinished one offers only resume or roll back. `m` returns to the menu and
 leaves it running, `esc` twice interrupts it, and quitting while one runs takes
 two presses.
@@ -94,7 +93,10 @@ two presses.
 - The cluster file is archived (renamed with an `.uninstalled-<time>` suffix), not deleted.
 - The `garage` user, and on macOS its Colima, are left in place.
 - It only works on clusters that garage-tui installed. The `legacy` wizard cluster can't be uninstalled here.
-- `garage-tui uninstall --silent` does the same without the TUI (see Commands).
+- `garage-tui upgrade | add-node | adopt | tls
+    Changes to an installed cluster; each has a section below.
+
+garage-tui uninstall --silent` does the same without the TUI (see Commands).
 
 ## Preparing a node (one time, as an admin)
 
@@ -148,8 +150,9 @@ garage-tui install
 
 garage-tui install --silent --host HOST [--user garage] [--cluster NAME]
                    [--workdir ~/garage] [--capacity 100] [--version latest]
-                   [--region us-east-1]
-    Install a single node without the TUI. Run the same command again to resume.
+                   [--region us-east-1] [--tls]
+    Install one node, or two with --host twice, without the TUI. --tls turns
+    on HTTPS afterwards (--tls-port, --tls-name). Run it again to resume.
 
 garage-tui uninstall --silent --cluster NAME [--delete-data --confirm NAME]
     Stop and remove a cluster garage-tui installed, without the TUI. The data
@@ -287,11 +290,11 @@ adding a node.
 ## Building for distribution
 
 ```bash
-make build-all   # dist/garage-tui-{linux-x64,macos-x64,macos-arm64,windows-x64.exe}
+make build-all   # dist/garage-tui-{linux-x64,linux-arm64,macos-x64,macos-arm64,windows-x64.exe}
 ```
 
-The release builds also include `linux-arm64`, and are built with
-`CGO_ENABLED=0 go build -trimpath -ldflags='-s -w'`.
+Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed,
+with `CGO_ENABLED=0 go build -trimpath -ldflags='-s -w'`.
 
 ## Testing
 
@@ -322,5 +325,5 @@ is in [`PHASE_3_GARAGE_INSTALLER.md`](../PHASE_3_GARAGE_INSTALLER.md) §12.
 |---|---|
 | [`PHASE_1_GARAGE_INSTALLER.md`](../PHASE_1_GARAGE_INSTALLER.md) | Status dashboard |
 | [`PHASE_2_GARAGE_INSTALLER.md`](../PHASE_2_GARAGE_INSTALLER.md) | Bucket/key administration |
-| [`PHASE_3_GARAGE_INSTALLER.md`](../PHASE_3_GARAGE_INSTALLER.md) | Platform-independent install: Stage A (Ubuntu) and Stage B (macOS) done, Stage C (two nodes: grow, then upgrade) next |
+| [`PHASE_3_GARAGE_INSTALLER.md`](../PHASE_3_GARAGE_INSTALLER.md) | Platform-independent install: one to three nodes, upgrades, adoption and HTTPS; §12 is the test log |
 | [`PHASE_4_GARAGE_INSTALLER.md`](../PHASE_4_GARAGE_INSTALLER.md) | Monitoring v2: metrics, host stats, ACTIVITY, events |
