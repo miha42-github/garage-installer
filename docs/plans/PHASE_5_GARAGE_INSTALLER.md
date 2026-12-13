@@ -1,7 +1,6 @@
 # Phase 5 Plan — Documentation and examples: survey, then remedy
 
-**Status:** proposed 2026-12-13. The first survey (§2) is done; nothing has been
-moved, rewritten or deleted.
+**Status:** stages A to F done 2026-12-13, in one pull request. Results in §9.
 
 ## 1. Goal
 
@@ -146,9 +145,56 @@ parse (`bash -n`, `node --check`), and no page tells a reader to use region
 
 - The repository is public: no real host names, user names or LAN addresses.
 - Live checks use a throwaway cluster, never one holding data.
-- One pull request per stage.
+- One pull request, one commit per stage (changed 2026-12-13 from one pull
+  request per stage).
 
 ## 8. Not in scope
 
 Product changes. Gaps found along the way go to the roadmap, including:
 uninstalling an adopted cluster, and installing three nodes in one step.
+
+## 9. Results (2026-12-13)
+
+### Stage A: verdicts
+
+Method: the FAQ and the shell examples were read in full; the large guides by
+their headings, command blocks and selected sections, not line by line, since D1
+removes them.
+
+| Item | Verdict | Why |
+|---|---|---|
+| `architecture.md`, `state-persistence.md` | Delete | Wizard internals |
+| `cluster-management.md`, `quick-reference.md` | Delete; new `operations.md` | Hand upgrades, two-node wizard layout |
+| `aws-cli-configuration.md`, `nodejs-express-integration.md` | Delete; new `clients.md` and the examples | Region `garage`, no HTTPS. The long Express walkthrough (date partitioning, services) is not reproduced. |
+| `troubleshooting.md` | Rewrite | Wizard install and `sudo` steps |
+| `FAQ.md` | Rewrite | Rotation steps assumed wizard paths |
+| Shell examples | Rewrite | See below |
+| Node.js examples | Rewrite | Region, dependencies, Express open to the network |
+
+Found while reading, and fixed:
+
+- `basic-usage.sh` overwrote the default AWS profile's credentials, and its
+  cleanup emptied and removed the whole bucket.
+- The examples tried to create buckets, which a key from **Manage** can't.
+- `website-hosting.sh` said Garage can't enable websites by command (it can) and
+  printed a host name that wouldn't match.
+- The Express example took uploads and deletes from anyone who could reach it.
+
+### Stages B to F
+
+- **B** plans moved; links and code comments updated.
+- **C** `docs/` rewritten.
+- **D** every AWS CLI and Node.js example passed on a two-node macOS cluster over
+  HTTP and HTTPS, and the sample website was served on port 3902. Node.js 22,
+  `npm audit`: no findings. `web-ui/run.sh` started the UI and it answered; no
+  upload through it was tried.
+- **E** `CONTRIBUTING.md`, `CLAUDE.md`, the roadmap and `.claude/commands/`
+  rewritten for Go; workflow actions updated. `.claude/settings.json` still
+  lists wizard commands.
+- **F** `scripts/check_docs.py`, run on each pull request.
+
+### Not verified
+
+- Most commands in `docs/operations.md` and `docs/FAQ.md` were checked against
+  garage-tui's usage text, not run as written. The FAQ says so for rotation.
+- The updated release workflow runs only on the next tag.
