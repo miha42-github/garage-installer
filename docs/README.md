@@ -2,15 +2,13 @@
 
 **[← Back to Main README](../README.md)**
 
-> **These guides cover the deprecated Deno wizard.** It gets fixes only,
-> no new features. For new clusters use **garage-tui**; see
-> [`garage-tui/README.md`](../garage-tui/README.md). The AWS CLI and
-> Node.js guides apply to any Garage cluster, however it was installed.
+> **These guides cover the retired Deno wizard.** It gets no further releases
+> or fixes. Use **garage-tui**: see the [main README](../README.md). The AWS CLI
+> and Node.js guides apply to any Garage cluster, however it was installed.
 
 ## Getting Started
-- [Quick Start (wizard)](../README.md#legacy-deno-wizard-deprecated)
-- [Installation Prerequisites](../README.md#wizard-prerequisites)
-- [What Gets Installed](../README.md#what-gets-installed)
+- [Coming from the wizard](../README.md#coming-from-the-deno-wizard)
+- [Installation Prerequisites](troubleshooting.md#installing-prerequisites)
 - [Quick Reference](quick-reference.md) - Command cheat sheet
 
 ## Configuration Guides

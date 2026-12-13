@@ -1,7 +1,7 @@
 // Package shell is garage-tui's single entry point: a menu of sections
-// (Clusters, Install, Monitor, Manage, Uninstall) beside a content pane.
-// Each section is an existing component (internal/tui's dashboard,
-// internal/tui/installer's install and uninstall flows) rendered inside
+// (Clusters, Install, Monitor, Manage, Maintain, Uninstall) beside a content
+// pane. Each section is a component (internal/tui's dashboard,
+// internal/tui/installer's install and uninstall flows, internal/tui/maintain) rendered inside
 // the shell's frame; sections hand focus back with nav.BackMsg instead of
 // quitting.
 package shell
@@ -19,10 +19,12 @@ import (
 
 	"garage-tui/internal/clusterconn"
 	"garage-tui/internal/config"
+	"garage-tui/internal/install"
 	"garage-tui/internal/poller"
 	"garage-tui/internal/sshexec"
 	"garage-tui/internal/tui"
 	"garage-tui/internal/tui/installer"
+	"garage-tui/internal/tui/maintain"
 	"garage-tui/internal/tui/nav"
 	"garage-tui/internal/tui/style"
 )
@@ -34,6 +36,7 @@ const (
 	secInstall
 	secMonitor
 	secManage
+	secMaintain
 	secUninstall
 	secQuit
 )
@@ -44,9 +47,10 @@ var menu = []struct {
 	desc  string
 }{
 	{secClusters, "Clusters", "Choose which cluster Monitor, Manage and Uninstall work on."},
-	{secInstall, "Install", "Install Garage on a node: single node today; two and three nodes in later stages."},
+	{secInstall, "Install", "Install Garage on one or two nodes. A third is added under Maintain."},
 	{secMonitor, "Monitor", "Live health, quorum, partitions and per-node status."},
 	{secManage, "Manage", "Buckets and keys: create, delete, grant and revoke access."},
+	{secMaintain, "Maintain", "Upgrade Garage, add a node, turn on HTTPS, or adopt a Deno wizard cluster."},
 	{secUninstall, "Uninstall", "Stop and remove a cluster installed by garage-tui, optionally deleting its data."},
 	{secQuit, "Quit", ""},
 }
@@ -76,22 +80,24 @@ type Model struct {
 	opts          Options
 	width, height int
 
-	menuIdx      int
-	inContent    bool
-	clusters     []Cluster
-	clusterIdx   int
-	current      *Cluster
-	connecting   string
-	connErr      string
-	dash         *tui.Model
-	dashClients  []*sshexec.Client
-	inst         installer.Model
-	uninst       *installer.UninstallModel
-	uninstClient *sshexec.Client
-	uninstBusy   bool
-	uninstErr    string
-	notice       string
-	quitting     bool
+	menuIdx     int
+	inContent   bool
+	clusters    []Cluster
+	clusterIdx  int
+	current     *Cluster
+	connecting  string
+	connErr     string
+	dash        *tui.Model
+	dashClients []*sshexec.Client
+	inst        installer.Model
+	uninst      *installer.UninstallModel
+	uninstClose func() // releases the uninstall's node connections
+	uninstBusy  bool
+	uninstErr   string
+	notice      string
+	maint       maintain.Model
+	quitAsked   bool // asked to quit once while a change was running
+	quitting    bool
 }
 
 // New builds the shell.
@@ -99,7 +105,7 @@ func New(opts Options) Model {
 	if opts.Interval <= 0 {
 		opts.Interval = 5 * time.Second
 	}
-	m := Model{opts: opts, inst: installer.New()}
+	m := Model{opts: opts, inst: installer.New(), maint: maintain.New(maintain.RealOps())}
 	m.clusters = listClusters()
 	if opts.StartIn == "install" {
 		m.menuIdx, m.inContent = int(secInstall), true
@@ -202,8 +208,11 @@ func (c Cluster) describe() string {
 		kind = map[int]string{1: "single", 2: "dual", 3: "triple"}[len(c.Cfg.Nodes)]
 	}
 	src := "garage-tui"
-	if c.Legacy {
+	switch {
+	case c.Legacy:
 		src = "Deno wizard"
+	case c.Cfg.AdoptedFrom != "":
+		src = "Deno wizard (adopted)"
 	}
 	return fmt.Sprintf("%s · %d node(s) · Garage %s · installed by %s", kind, len(c.Cfg.Nodes), c.Cfg.Cluster.GarageVersion, src)
 }
@@ -242,10 +251,11 @@ func (m Model) Close() {
 	for _, c := range m.dashClients {
 		_ = c.Close()
 	}
-	if m.uninstClient != nil {
-		_ = m.uninstClient.Close()
+	if m.uninstClose != nil {
+		m.uninstClose()
 	}
 	m.inst.Close()
+	m.maint.Stop()
 }
 
 func (m *Model) selectCluster(c Cluster) tea.Cmd {
@@ -279,9 +289,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
-			m.quitting = true
-			m.Close()
-			return m, tea.Quit
+			return m.quit()
 		}
 		if m.inContent {
 			return m.contentKey(msg)
@@ -302,13 +310,35 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, clearCmd
 
-	case nav.InstalledMsg:
+	case nav.ChangedMsg:
 		m.clusters = listClusters()
-		m.notice = "installed " + msg.Cluster
 		for _, c := range m.clusters {
 			if c.Name == msg.Cluster {
 				return m, m.selectCluster(c)
 			}
+		}
+		return m, nil
+
+	case nav.InstalledMsg:
+		m.clusters = listClusters()
+		m.notice = "installed " + msg.Cluster
+		for _, c := range m.clusters {
+			if c.Name != msg.Cluster {
+				continue
+			}
+			connect := m.selectCluster(c)
+			if !msg.TLS {
+				return m, connect
+			}
+			if m.maint.Running() {
+				m.notice += "; turn HTTPS on under Maintain once the current change ends"
+				return m, connect
+			}
+			m.menuIdx, m.inContent = int(secMaintain), true
+			var enable tea.Cmd
+			m.maint, enable = m.maint.EnableHTTPS(m.target())
+			m.maint, _ = m.maint.Update(m.childSize())
+			return m, tea.Batch(connect, enable, clearCmd)
 		}
 		return m, nil
 
@@ -328,10 +358,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.uninstErr = msg.err.Error()
 			return m, nil
 		}
-		u := installer.NewUninstall(msg.cfg, msg.client)
+		u := installer.NewUninstall(msg.cfg, msg.nodes)
 		nm, _ := u.Update(m.childSize())
 		u = nm.(installer.UninstallModel)
-		m.uninst, m.uninstClient = &u, msg.client
+		m.uninst, m.uninstClose = &u, msg.close
 		return m, nil
 
 	case connectedMsg:
@@ -358,6 +388,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m.forwardAll(msg)
 }
 
+// quit leaves the program. A running cluster change is asked about first,
+// since it would be left part-done.
+func (m Model) quit() (tea.Model, tea.Cmd) {
+	if m.maint.Running() && !m.quitAsked {
+		m.quitAsked = true
+		m.notice = "a cluster change is running: quit again to leave it part-done"
+		return m, nil
+	}
+	m.quitting = true
+	m.Close()
+	return m, tea.Quit
+}
+
 // instFinishedOrIdle: after Back from the installer, start a fresh one if
 // the last one finished or never got past its first screen.
 func (m Model) instFinishedOrIdle() bool {
@@ -365,10 +408,10 @@ func (m Model) instFinishedOrIdle() bool {
 }
 
 func (m *Model) dropUninstall() {
-	if m.uninstClient != nil {
-		_ = m.uninstClient.Close()
+	if m.uninstClose != nil {
+		m.uninstClose()
 	}
-	m.uninst, m.uninstClient = nil, nil
+	m.uninst, m.uninstClose = nil, nil
 }
 
 func (m Model) sizeCmd() tea.Cmd {
@@ -390,6 +433,8 @@ func (m Model) forwardAll(msg tea.Msg) (tea.Model, tea.Cmd) {
 	nm, cmd := m.inst.Update(msg)
 	m.inst = nm.(installer.Model)
 	cmds = append(cmds, cmd)
+	m.maint, cmd = m.maint.Update(msg)
+	cmds = append(cmds, cmd)
 	if m.uninst != nil {
 		nm, cmd := m.uninst.Update(msg)
 		u := nm.(installer.UninstallModel)
@@ -400,6 +445,9 @@ func (m Model) forwardAll(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) menuKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if k.String() != "q" && k.String() != "enter" {
+		m.quitAsked = false
+	}
 	m.notice = ""
 	switch k.String() {
 	case "up", "k":
@@ -409,9 +457,7 @@ func (m Model) menuKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.menuIdx = (m.menuIdx + 1) % len(menu)
 		return m, m.onHighlight()
 	case "q":
-		m.quitting = true
-		m.Close()
-		return m, tea.Quit
+		return m.quit()
 	case "enter", "right", "l":
 		return m.open()
 	}
@@ -437,15 +483,19 @@ func (m *Model) onHighlight() tea.Cmd {
 func (m Model) open() (tea.Model, tea.Cmd) {
 	switch menu[m.menuIdx].sec {
 	case secQuit:
-		m.quitting = true
-		m.Close()
-		return m, tea.Quit
+		return m.quit()
 	case secMonitor, secManage:
 		if m.dash == nil {
 			return m, nil // the content pane explains why
 		}
 		m.inContent = true
 		return m, m.onHighlight()
+	case secMaintain:
+		m.inContent = true
+		if !m.maint.Running() {
+			m.maint = m.maint.SetTarget(m.target())
+		}
+		return m, clearCmd
 	case secUninstall:
 		if !m.canUninstall() {
 			return m, nil
@@ -461,27 +511,57 @@ func (m Model) open() (tea.Model, tea.Cmd) {
 	}
 }
 
+// target is what Maintain can work on now.
+func (m Model) target() maintain.Target {
+	var t maintain.Target
+	for _, c := range m.clusters {
+		if c.Legacy && c.Err == "" {
+			t.Legacy = true
+		}
+	}
+	if m.current != nil && !m.current.Legacy && m.current.Cfg != nil {
+		t.Cluster, t.Cfg = m.current.Name, m.current.Cfg
+		t.Unfinished = install.Unfinished(t.Cluster)
+	}
+	return t
+}
+
 func (m Model) canUninstall() bool {
-	return m.current != nil && !m.current.Legacy && m.current.Cfg != nil && len(m.current.Cfg.Nodes) == 1
+	return !m.maint.Running() && m.current != nil && !m.current.Legacy && m.current.Cfg != nil && len(m.current.Cfg.Nodes) > 0 &&
+		m.current.Cfg.AdoptedFrom == ""
 }
 
 type uninstallReadyMsg struct {
-	client *sshexec.Client
-	cfg    *config.GarageClusterFile
-	err    error
+	nodes []install.UninstallNode
+	close func()
+	cfg   *config.GarageClusterFile
+	err   error
 }
 
+// startUninstall connects to every node. It goes ahead as long as one
+// answers: the screen says which don't, and a later run finishes them.
 func (m *Model) startUninstall() tea.Cmd {
 	cfg := m.current.Cfg
 	m.uninstBusy, m.uninstErr = true, ""
 	return func() tea.Msg {
-		n := cfg.Nodes[0]
-		c, err := sshexec.NewClient(n.Host, 0, n.SSHUser)
-		if err != nil {
-			return uninstallReadyMsg{err: err}
+		if op := install.Unfinished(cfg.ClusterName); op != "" {
+			return uninstallReadyMsg{err: fmt.Errorf("cluster %s has an unfinished %s: finish it or roll it back first", cfg.ClusterName, op)}
 		}
-		c.DockerBin, c.DockerHost = n.DockerBin, n.DockerHost
-		return uninstallReadyMsg{client: c, cfg: cfg}
+		nodes, closeAll := install.ConnectNodes(cfg)
+		var lastErr error
+		reachable := 0
+		for _, n := range nodes {
+			if n.Err == nil {
+				reachable++
+			} else {
+				lastErr = n.Err
+			}
+		}
+		if reachable == 0 {
+			closeAll()
+			return uninstallReadyMsg{err: lastErr}
+		}
+		return uninstallReadyMsg{nodes: nodes, close: closeAll, cfg: cfg}
 	}
 }
 
@@ -511,6 +591,10 @@ func (m Model) contentKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, nil
+	case secMaintain:
+		var cmd tea.Cmd
+		m.maint, cmd = m.maint.Update(k)
+		return m, cmd
 	case secInstall:
 		nm, cmd := m.inst.Update(k)
 		m.inst = nm.(installer.Model)
@@ -619,6 +703,12 @@ func (m Model) contentView(height int) string {
 		body = m.inst.Body(w)
 	case secMonitor, secManage:
 		body = m.dashView(w)
+	case secMaintain:
+		if m.inContent || m.maint.Running() {
+			body = m.maint.Body(w)
+		} else {
+			body = m.maint.SetTarget(m.target()).Body(w)
+		}
 	case secUninstall:
 		body = m.uninstallView(w)
 	case secQuit:
@@ -683,11 +773,11 @@ func (m Model) uninstallView(w int) string {
 	case m.current.Legacy:
 		return style.Dim.Render("The legacy cluster (config.json, installed by the Deno wizard) can't be uninstalled here.\nUse the Deno wizard for it.")
 	case !m.canUninstall():
-		return style.Dim.Render("Only single-node clusters installed by garage-tui can be uninstalled here (Stage A).")
+		return style.Dim.Render("Only clusters installed by garage-tui can be uninstalled here.")
 	case m.uninst == nil && m.uninstBusy:
 		return style.Active.Render("⋯ Connecting …")
 	case m.uninst == nil && m.uninstErr != "":
-		return style.Err.Render("Couldn't connect: " + m.uninstErr)
+		return style.Err.Render("Couldn't start: " + m.uninstErr)
 	case m.uninst == nil:
 		return fmt.Sprintf("Cluster %s on %s.\n\n", m.current.Name, strings.Join(hosts(m.current.Cfg), ", ")) +
 			style.Dim.Render("Press Enter to begin. You'll type the cluster name to confirm before anything is stopped,\nand again before any data is deleted.")
@@ -697,13 +787,15 @@ func (m Model) uninstallView(w int) string {
 
 func (m Model) hint() string {
 	if !m.inContent {
-		return "[↑↓] choose  [enter] open  [1-6] jump  [q] quit"
+		return "[↑↓] choose  [enter] open  [1-7] jump  [q] quit"
 	}
 	switch menu[m.menuIdx].sec {
 	case secClusters:
 		return "[↑↓] choose  [enter] select  [r] reload  [esc] menu"
 	case secInstall:
 		return m.inst.Hint()
+	case secMaintain:
+		return m.maint.Hint()
 	case secMonitor, secManage:
 		if m.dash != nil {
 			return m.dash.Hint()

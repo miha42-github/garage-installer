@@ -10,32 +10,40 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-      
-      - name: Setup Deno
-        uses: denoland/setup-deno@v1
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
         with:
-          deno-version: v1.x
-      
-      - name: Build all platforms
+          go-version-file: garage-tui/go.mod
+          cache-dependency-path: garage-tui/go.sum
+
+      - name: Test
+        working-directory: garage-tui
         run: |
-          chmod +x scripts/build.sh
-          ./scripts/build.sh
-      
+          go vet ./...
+          go test ./... -race
+
+      - name: Build all platforms
+        working-directory: garage-tui
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          for target in linux/amd64/linux-x64 linux/arm64/linux-arm64 \
+                        darwin/amd64/macos-x64 darwin/arm64/macos-arm64 \
+                        windows/amd64/windows-x64.exe; do
+            IFS=/ read -r os arch name <<< "$target"
+            GOOS=$os GOARCH=$arch go build -trimpath -ldflags='-s -w' -o "dist/garage-tui-$name" .
+          done
+          cd dist && sha256sum garage-tui-* > SHA256SUMS
+
       - name: Create Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/garage-installer-linux-x64
-            dist/garage-installer-linux-arm64
-            dist/garage-installer-macos-x64
-            dist/garage-installer-macos-arm64
-            dist/garage-installer-windows-x64.exe
-          draft: false
-          prerelease: false
+            garage-tui/dist/garage-tui-*
+            garage-tui/dist/SHA256SUMS
           generate_release_notes: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

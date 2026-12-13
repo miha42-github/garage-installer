@@ -1,208 +1,216 @@
 # Garage Cluster Installer
 
-Tools for deploying and running small [Garage](https://garagehq.deuxfleurs.fr/)
-S3-compatible object storage clusters for **development and lab use**.
+**garage-tui** deploys and runs small [Garage](https://garagehq.deuxfleurs.fr/)
+S3-compatible object storage clusters, for **development and lab use**. It is
+one Go binary that works over SSH: install, monitor, manage buckets and keys,
+turn on HTTPS, upgrade, grow and uninstall, from a terminal UI or the command
+line.
 
 > ⚠️ **Not for production.** One- and two-node clusters have no fault
 > tolerance. For production, run at least 3 nodes in different locations.
 
-**garage-tui** is the tool to use. It is one Go binary that installs,
-monitors, manages and uninstalls clusters. It supports a **single node**
-today, on Ubuntu Linux (Docker) or macOS (Colima), and two-node clusters
-are next. Full docs: [`garage-tui/README.md`](garage-tui/README.md).
+> The original **Deno wizard is retired**: no further releases or fixes. See
+> [Coming from the Deno wizard](#coming-from-the-deno-wizard).
 
-> **The Deno wizard is deprecated.** It is the original TypeScript
-> installer for two-node Ubuntu/Debian clusters. It still works, and it
-> stays in the repo until garage-tui can install two-node clusters and
-> take over the clusters the wizard made, but it gets no new features:
-> only fixes that keep existing clusters running. See
-> [Legacy: Deno wizard](#legacy-deno-wizard-deprecated).
+## Cluster shapes
 
-| | **garage-tui** (Go) | Deno wizard (deprecated) |
-|---|---|---|
-| Cluster shapes | **Single node** today; two nodes next | Two nodes |
-| Node OS | Ubuntu Linux (Docker), macOS (Colima) | Ubuntu 20.04+ / Debian 11+ (Docker) |
-| Runs as | An unprivileged `garage` service user | Your SSH user (in the `docker` group) |
-| Garage version | Latest release by default | `v2.1.0` by default (configurable) |
-| Monitoring | Health, Prometheus metrics, host stats, S3 activity, events | Health report |
-| Buckets and keys | Create, delete, grant, revoke, guided bucket user | Interactive bucket/key admin |
-| Binaries | [v0.2.0](https://github.com/miha42-github/garage-installer/releases/tag/v0.2.0) and later | [v0.1.2](https://github.com/miha42-github/garage-installer/releases/tag/v0.1.2) (last release) |
+| Nodes | Copies of each object | With one node down | How to get it |
+|---|---|---|---|
+| 1 | 1 | Nothing works | `install` |
+| 2 | 2 | Reads work, writes fail | `install` with two hosts, or `add-node` |
+| 3 | 3 | Reads and writes work | `add-node` to a two-node cluster |
 
-Both tools share `~/.garage-installer/`. garage-tui also monitors and
-manages a cluster the wizard installed, shown in its cluster list as
-`legacy`, and it never modifies the wizard's `config.json`.
+Nodes run Ubuntu Linux (Docker) or macOS (Colima).
 
-## Quick start: garage-tui
+## Get it
+
+Download a binary from the
+[latest release](https://github.com/miha42-github/garage-installer/releases/latest):
+`garage-tui-` followed by `linux-x64`, `linux-arm64`, `macos-arm64`,
+`macos-x64` or `windows-x64.exe`. For example, on macOS with Apple silicon:
 
 ```bash
-# macOS on Apple silicon; see the release for Linux, Intel Mac and Windows builds
 curl -LO https://github.com/miha42-github/garage-installer/releases/latest/download/garage-tui-macos-arm64
+```
+
+```bash
 xattr -d com.apple.quarantine garage-tui-macos-arm64; chmod +x garage-tui-macos-arm64
+```
+
+```bash
 ./garage-tui-macos-arm64
 ```
 
-Before you install on a node, create an unprivileged `garage` user on it,
-with your workstation's SSH key. On macOS, that user also needs its own
-running Colima. The steps are in
-[`garage-tui/README.md`](garage-tui/README.md#preparing-a-node-one-time-as-an-admin).
-After that, choose **Install** in the menu, or run it without the TUI:
+Or build it from source with Go 1.26 or newer:
 
 ```bash
-./garage-tui-macos-arm64 install --silent --host <node> --capacity 10
+cd garage-tui && go build -o garage-tui . && ./garage-tui
 ```
 
-## What gets installed
+The examples below call the binary `garage-tui`.
 
-On each node, both tools run one `dxflrs/garage` container, named
-`garage`, from a work directory:
+## Quick start
 
+### 1. Prepare each node (once, as an admin)
+
+Garage runs as an unprivileged service user (`garage` by default) that you can
+reach with an SSH key. garage-tui never uses sudo or passwords, so this part is
+yours. Print the exact steps for a node:
+
+```bash
+garage-tui node-setup --os ubuntu --host NODE
 ```
-~/garage/
-├── docker-compose.yml
-├── garage.toml      # mounted read-only
-├── data/            # objects   (garage-tui; the wizard asks where)
-└── meta/            # metadata  (garage-tui; the wizard asks where)
+
+Use `--os macos` for a Mac, where that user also needs its own running Colima.
+Nothing starts Colima at boot, so after a reboot run `colima start` as that
+user.
+
+### 2. Install
+
+Run `garage-tui` and choose **Install**, or:
+
+```bash
+garage-tui install --silent --host NODE1 --host NODE2 --cluster lab --capacity 10 --tls
 ```
 
-The networking differs between the tools:
-- **The wizard** uses host networking. The container runs as your user's uid:gid.
-- **garage-tui** publishes the ports, because under Colima and rootless Docker "host" isn't the machine's network. With system Docker the container runs as `garage`'s uid:gid. Under rootless Docker, container root is already the `garage` user.
+Leave out the second `--host` for a single node, and `--tls` for plain HTTP
+only. `--capacity` is the storage, in GiB, that each node offers (default 100).
+The newest Garage release is used unless you pass `--version`.
+
+### 3. Create a bucket and a key
+
+```bash
+garage-tui -cluster lab
+```
+
+Under **Manage**, create a bucket and use `u` to make a key for it. The secret
+is shown once.
+
+### 4. Use it
+
+```bash
+export AWS_ACCESS_KEY_ID=YOUR_KEY_ID AWS_SECRET_ACCESS_KEY=YOUR_SECRET
+```
+
+```bash
+aws --region us-east-1 --endpoint-url http://NODE1:3900 s3 ls
+```
+
+Clients must use **path-style** addressing. Name the region (`us-east-1` unless
+you chose another): a different default in your AWS profile is refused.
+
+## HTTPS
+
+```bash
+garage-tui tls enable --cluster lab
+```
+
+This adds a small proxy on port **3443** to every node, without restarting
+Garage. Certificates come from a private authority created on your computer, so
+each client has to trust `~/.garage-installer/tls/lab/ca.crt`:
+
+```bash
+aws --region us-east-1 --endpoint-url https://NODE1:3443 --ca-bundle ~/.garage-installer/tls/lab/ca.crt s3 ls
+```
+
+For Java, add the authority to a copy of the trust store; `tls enable` prints
+the commands. Run it again to renew certificates (valid 825 days), and after
+adding a node. Port 3900 stays open without encryption: restrict it with a
+firewall if that matters.
+
+## Running a cluster
+
+| Task | TUI | Command |
+|---|---|---|
+| Health, metrics, host stats, S3 activity | Monitor | `monitor --json` |
+| Buckets and keys | Manage | |
+| Upgrade Garage, one node at a time | Maintain | `upgrade --cluster NAME` |
+| Add a node | Maintain | `add-node --cluster NAME --host HOST` |
+| Turn HTTPS on or off | Maintain | `tls enable` / `tls disable` |
+| Remove the cluster | Uninstall | `uninstall --silent --cluster NAME` |
+
+Changes to an installed cluster show their plan first and wait for you to type
+the cluster name.
+
+- **Upgrade** stays within one major version. On two nodes, writes fail while a
+  node restarts. Garage 2.5 and later can't be downgraded in place.
+- **Add a node takes the service down** while it runs. It raises the number of
+  copies, which Garage doesn't officially support on an existing cluster, so
+  back up first.
+- **Uninstall** keeps the data unless you ask for it to be deleted.
+
+Every flag and key: [`garage-tui/README.md`](garage-tui/README.md).
+
+## Coming from the Deno wizard
+
+garage-tui can monitor and manage a wizard cluster as it is (it appears as
+`legacy`). To upgrade it, extend it or add HTTPS, adopt it first:
+
+```bash
+garage-tui adopt --name NAME --user SERVICE_USER
+```
+
+This writes a cluster file on your computer from what the nodes report. Nothing
+on the nodes changes, and the wizard's `config.json` is left alone.
+
+**One gap:** garage-tui doesn't uninstall an adopted cluster. Remove one by
+hand (`docker compose down` in its work directory on each node), or with the
+wizard's last release,
+[v0.1.2](https://github.com/miha42-github/garage-installer/releases/tag/v0.1.2),
+if you haven't upgraded or extended it. The wizard's source is still in `src/`
+and its guides in [`docs/`](docs/README.md).
+
+## What is on a node
+
+One `dxflrs/garage` container named `garage`, run from the work directory
+(`~/garage` by default) holding `docker-compose.yml`, `garage.toml`, `data/`
+and `meta/`. With HTTPS, a second container, `garage-tls`, runs from `tls/`
+inside it.
 
 | Port | Use |
 |---|---|
 | 3900 | S3 API |
-| 3901 | RPC (between nodes) |
+| 3443 | S3 API over HTTPS (if turned on) |
+| 3901 | Between nodes (encrypted by Garage) |
 | 3902 | S3 website hosting |
-| 3903 | Admin API and Prometheus `/metrics` |
+| 3903 | Admin API and metrics |
 
-The admin API (3903) listens on every interface, so restrict it with
-firewall rules.
+The admin API listens on every interface **without HTTPS**, so restrict it with
+a firewall.
 
-## Using the cluster
+## On your computer
 
-```bash
-aws configure set aws_access_key_id YOUR_ACCESS_KEY
-aws configure set aws_secret_access_key YOUR_SECRET_KEY
-aws configure set default.region garage
-aws configure set default.s3.addressing_style path
+Everything is under `~/.garage-installer/`: one file per cluster in `clusters/`
+(it holds the admin token; mode 0600) and the certificate authorities in `tls/`.
+Secrets are sent to nodes over SSH, and new access-key secrets are shown once
+and never saved.
 
-aws s3 mb s3://my-bucket --endpoint-url http://NODE_IP:3900
-aws s3 cp test.txt s3://my-bucket/ --endpoint-url http://NODE_IP:3900
-```
+## What has been tested
 
-To get access keys, create a key in garage-tui's **Manage** section (or use
-the wizard's bucket admin). The secret is shown once.
+On real machines, by hand:
 
-More docs and examples:
-- [AWS CLI configuration](docs/aws-cli-configuration.md)
-- [Node.js + Express integration](docs/nodejs-express-integration.md)
-- [`examples/`](examples/)
+- single-node install on Ubuntu and macOS;
+- two-node install on macOS, including with HTTPS, and AWS CLI upload and
+  download over it;
+- upgrade from 2.1.0 to 2.6.0 on two macOS nodes and on two Ubuntu nodes;
+- growing one node to two on macOS, and two to three (a rehearsal and an
+  adopted Ubuntu cluster).
 
-Day-2 commands on a node:
-
-```bash
-ssh <user>@<node> "docker exec garage /garage status"
-ssh <user>@<node> "docker logs garage"
-ssh <user>@<node> "cd ~/garage && docker compose restart"
-```
-
-## Security
-
-- **Garage:** the containers run non-root. The config is mounted read-only.
-- **RPC secret:** generated with a cryptographic random source.
-- **SSH:**
-  - keys are preferred;
-  - passwords are never written to disk;
-  - garage-tui uses keys only, and never sudo.
-- **Access-key secrets:** shown once, and never logged or saved.
-- **Between nodes:** traffic is encrypted by Garage's RPC.
+Not yet tested: HTTPS on Linux, on a single node or on an adopted cluster;
+`tls disable`; rootless Docker; and Java clients.
 
 ## Development
 
 ```bash
-# Deno wizard (deprecated)
-deno task dev           # run from source
-deno task test          # unit tests (services layer)
-deno task build-all     # dist/ binaries for Linux, macOS, Windows
-
-# garage-tui (needs Go 1.26+)
-cd garage-tui
-go run .                # run from source
-make test               # go test ./... -race
-make build-all          # dist/ binaries
+cd garage-tui && make test
 ```
 
-The tests don't mock SSH or Docker. garage-tui's parsers are tested
-against real captured output, and installs are checked by hand on real
-nodes.
+Releases are built from a `v*` tag. Plans and test logs are in
+`PHASE_1…4_GARAGE_INSTALLER.md`, the roadmap in [`FUTURES.md`](FUTURES.md), and
+history in [`CHANGELOG.md`](CHANGELOG.md).
 
-## Legacy: Deno wizard (deprecated)
+## Credits
 
-> Deprecated: use garage-tui for new clusters. The wizard is kept for the
-> two-node clusters it has already installed, until garage-tui can take
-> those over. It prints a deprecation notice when it starts. Its guides are
-> in [`docs/`](docs/README.md).
-
-From source (needs [Deno](https://deno.land/), 1.40+):
-
-```bash
-git clone https://github.com/miha42-github/garage-installer.git
-cd garage-installer
-deno task dev
-```
-
-Or use a v0.1.2 binary, for example on Linux:
-
-```bash
-wget https://github.com/miha42-github/garage-installer/releases/download/v0.1.2/garage-installer-linux-x64
-chmod +x garage-installer-linux-x64 && ./garage-installer-linux-x64
-```
-
-The wizard walks you through these steps:
-1. node discovery;
-2. an SSH connectivity test;
-3. pre-flight checks;
-4. configuration (storage, ports, version);
-5. deployment with Docker Compose;
-6. cluster layout;
-7. verification.
-
-It saves its progress after each step, so you can resume a partial
-install. Its menu also has validation, a health report and bucket/key
-admin.
-
-### Wizard prerequisites
-
-- **Your machine:**
-  - an SSH client, and network access to both nodes;
-  - SSH key or password credentials;
-  - the AWS CLI, for validation.
-- **Each node:**
-  - Ubuntu 20.04+ or Debian 11+, with an SSH server;
-  - the same user on both nodes, in the `docker` group;
-  - Docker and Docker Compose. Install these yourself: the wizard won't use sudo. See [Installing Prerequisites](docs/troubleshooting.md#installing-prerequisites);
-  - at least 16 GB of disk space;
-  - ports 3900–3903 free;
-  - internet access to pull the image.
-
-## Documentation
-
-| | |
-|---|---|
-| [`docs/`](docs/README.md) | Deprecated wizard's guides: [troubleshooting](docs/troubleshooting.md), [state and resume](docs/state-persistence.md), [architecture](docs/architecture.md), [FAQ](docs/FAQ.md) |
-| [`garage-tui/README.md`](garage-tui/README.md) | garage-tui: commands, keys, node preparation, testing |
-| `PHASE_1…4_GARAGE_INSTALLER.md` | garage-tui implementation plans and test logs |
-| [`FUTURES.md`](FUTURES.md) | Roadmap |
-| [`CHANGELOG.md`](CHANGELOG.md), [`CONTRIBUTING.md`](CONTRIBUTING.md) | History and contributing |
-
-## Roadmap
-
-- **Next:** two-node clusters in garage-tui (Phase 3, Stage C).
-- **Then:** garage-tui takes over the wizard's clusters (including uninstall), after which the Deno wizard can be retired.
-- **Later:** three nodes, TLS, and more. See [FUTURES.md](FUTURES.md).
-
-## Credits and support
-
-- **Garage:** by [Deuxfleurs](https://garagehq.deuxfleurs.fr), licensed under AGPLv3, with funding from the EU Next Generation Internet programme.
-- **Garage docs:** https://garagehq.deuxfleurs.fr/documentation/ · Matrix: `#garage:deuxfleurs.fr`
-- **Issues with these tools:** https://github.com/miha42-github/garage-installer/issues
+[Garage](https://garagehq.deuxfleurs.fr) is by Deuxfleurs, licensed under
+AGPLv3. Report problems with these tools in
+[issues](https://github.com/miha42-github/garage-installer/issues).

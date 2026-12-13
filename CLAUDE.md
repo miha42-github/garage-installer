@@ -4,8 +4,8 @@
 
 Tools that deploy and run small S3-compatible object storage clusters using [Garage](https://garagehq.deuxfleurs.fr/), for development and lab environments.
 
-- **`garage-tui/` (Go) is the primary tool**: install, monitor, manage and uninstall, from one TUI. It supports a single node today (Ubuntu/Docker, macOS/Colima); two-node is next (Phase 3, Stage C). New work goes here.
-- **The Deno wizard (`mod.ts`, `src/`) is deprecated.** It still installs the original two-node Ubuntu/Debian cluster. Fixes only, no new features. It stays until garage-tui can take over the clusters it installed.
+- **`garage-tui/` (Go) is the primary tool**: install, monitor, manage and uninstall, from one TUI. It installs one or two nodes (Ubuntu/Docker, macOS/Colima), grows a cluster to three and upgrades it. New work goes here.
+- **The Deno wizard (`mod.ts`, `src/`) is retired** as of v0.3.0: no releases, fixes or features. The source stays for reference. Releases ship only garage-tui (`.github/workflows/release.yml`).
 
 **Not for production.** 2-node clusters have no fault tolerance.
 
@@ -39,15 +39,15 @@ keys and testing, and the plans:
 [`PHASE_4_GARAGE_INSTALLER.md`](PHASE_4_GARAGE_INSTALLER.md) (monitoring v2).
 
 ```bash
-cd garage-tui && go run .     # shell: Clusters, Install, Monitor, Manage, Uninstall
+cd garage-tui && go run .     # shell: Clusters, Install, Monitor, Manage, Maintain, Uninstall
 make test                     # go test ./... -race
 ```
 
 ---
 
-## Deno wizard (deprecated)
+## Deno wizard (retired)
 
-Everything below describes the deprecated Deno wizard.
+Everything below describes the retired Deno wizard.
 
 ## Architecture
 
@@ -128,7 +128,7 @@ HealthStatus  "ok" | "degraded" | "down" | "unknown"
 
 ## Current Work
 
-garage-tui two-node install (Phase 3, Stage C). The Deno wizard and its deno_tui screen (`src/tui/`) are deprecated: don't add features there.
+v0.3.0: the first release with multi-node install, upgrade, add-node, adopt and HTTPS. Untested live: HTTPS on Linux, a single node or an adopted cluster.
 
 ---
 

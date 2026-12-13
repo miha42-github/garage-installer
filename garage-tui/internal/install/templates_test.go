@@ -40,7 +40,7 @@ var fakeSecrets = Secrets{
 }
 
 func TestGarageToml_SingleNode(t *testing.T) {
-	golden(t, "single.garage.toml", GarageToml(TomlInput{ReplicationFactor: 1, RPCPublicAddr: "100.64.0.1:3901", Secrets: fakeSecrets}))
+	golden(t, "single.garage.toml", GarageToml(TomlInput{ReplicationFactor: 1, RPCPublicAddr: "100.64.0.1:3901", Secrets: fakeSecrets, Region: DefaultRegion}))
 }
 
 func TestCompose_System(t *testing.T) {
@@ -82,5 +82,29 @@ func TestNewSecrets(t *testing.T) {
 	}
 	if a.RPCSecret == b.RPCSecret || a.RPCSecret == a.AdminToken {
 		t.Error("secrets are not unique")
+	}
+}
+
+func TestValidateRegion(t *testing.T) {
+	for _, r := range []string{"us-east-1", "garage", "eu-west-3", "a"} {
+		if err := ValidateRegion(r); err != nil {
+			t.Errorf("ValidateRegion(%q) = %v, want ok", r, err)
+		}
+	}
+	for _, r := range []string{"", "US-East-1", "us east 1", `us"east`, "-us", "us-", "us_east_1", strings.Repeat("a", 64)} {
+		if err := ValidateRegion(r); err == nil {
+			t.Errorf("ValidateRegion(%q) = ok, want an error", r)
+		}
+	}
+}
+
+// Install state saved before Region existed resumes with the region its
+// garage.toml was (or will be) written with.
+func TestSettingsS3RegionLegacy(t *testing.T) {
+	if got := (Settings{}).S3Region(); got != "garage" {
+		t.Errorf("empty Region = %q, want garage", got)
+	}
+	if got := (Settings{Region: "us-east-1"}).S3Region(); got != "us-east-1" {
+		t.Errorf("S3Region = %q, want us-east-1", got)
 	}
 }

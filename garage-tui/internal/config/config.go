@@ -51,8 +51,27 @@ type Cluster struct {
 	MetaDir           string `json:"metaDir,omitempty"`
 	Workdir           string `json:"workdir,omitempty"`
 	GarageVersion     string `json:"garageVersion,omitempty"`
+	Region            string `json:"s3Region,omitempty"`
 	ReplicationFactor int    `json:"replicationFactor,omitempty"`
 	Ports             Ports  `json:"ports"`
+}
+
+// LegacyRegion is the S3 region of clusters whose file records none: the
+// Deno wizard's and garage-tui's before --region existed.
+const LegacyRegion = "garage"
+
+// S3Region is the region S3 clients must sign with.
+func (c Cluster) S3Region() string {
+	if c.Region == "" {
+		return LegacyRegion
+	}
+	return c.Region
+}
+
+// TLS records the HTTPS proxy garage-tui put in front of each node's S3 port.
+type TLS struct {
+	Port  int      `json:"port"`
+	Names []string `json:"extraNames,omitempty"`
 }
 
 // GarageClusterFile mirrors configLoader.ts's GarageClusterFile interface.
@@ -61,7 +80,11 @@ type GarageClusterFile struct {
 	DeploymentType string  `json:"deploymentType,omitempty"` // "single" | "dual" | "triple"
 	Nodes          []Node  `json:"nodes"`
 	Cluster        Cluster `json:"cluster"`
+	TLS            *TLS    `json:"tls,omitempty"`
 	InstalledAt    string  `json:"installedAt,omitempty"`
+	// AdoptedFrom is set on a cluster garage-tui didn't install, such as
+	// "deno-wizard". Its files on the nodes aren't garage-tui's.
+	AdoptedFrom string `json:"adoptedFrom,omitempty"`
 }
 
 // BaseDir returns ~/.garage-installer.

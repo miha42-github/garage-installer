@@ -7,27 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [0.3.0] - Unreleased
 
-### Deprecated
-- The Deno wizard (`mod.ts`, `src/`) is deprecated in favour of garage-tui. It still works and gets fixes only, no new features. It now prints a deprecation notice at startup. It stays until garage-tui can install two-node clusters and take over the clusters the wizard made.
+### Added
+- Two-node install, from the TUI or with `--host` twice.
+- `add-node`: grow a cluster from one node to two, or two to three, with resume and rollback. The service is down while it runs.
+- `upgrade`: move to a newer Garage release of the same major version, one node at a time.
+- `adopt`: take over a cluster the Deno wizard installed.
+- HTTPS for the S3 API: `tls enable|disable`, `install --tls`, and the same in the TUI, with a private certificate authority.
+- A **Maintain** section in the TUI for upgrade, add-node, adopt and HTTPS.
+- `--region` at install (default `us-east-1`), headless `uninstall`, multi-node uninstall, and `node-setup`.
 
 ### Changed
-- README and `garage-tui/README.md` rewritten to match the current state. garage-tui is now the primary tool.
+- Releases ship garage-tui only.
+- README rewritten.
 
-### Changed
-- Internal wizard module structure refactored into focused submodules under `src/wizard/`.
-- Added `src/wizard/index.ts` as the canonical wizard entrypoint while keeping `src/wizard.ts` for backwards compatibility.
-
-### Planned
-- 3+ node cluster support
-- Automated test suite
-- Web UI for cluster management
-- Monitoring integration (Prometheus/Grafana)
-- TLS/SSL certificate management
-- Cloud provider integration (AWS, GCP, Azure)
-
-See [FUTURES.md](FUTURES.md) for complete roadmap.
+### Removed
+- The Deno wizard (`mod.ts`, `src/`) is retired: no further releases or fixes. Its last binaries are in v0.1.2, and its source remains in the repository.
 
 ---
 

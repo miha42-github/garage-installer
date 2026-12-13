@@ -45,6 +45,7 @@ type TomlInput struct {
 	RPCPublicAddr     string // host:port other nodes (and the node itself) use for RPC
 	BootstrapPeers    []string
 	Secrets           Secrets
+	Region            string // s3_region; must pass ValidateRegion
 }
 
 // GarageToml renders garage.toml. It follows the Deno wizard's template
@@ -71,7 +72,7 @@ rpc_secret = "%s"
 %s
 
 [s3_api]
-s3_region = "garage"
+s3_region = "%s"
 api_bind_addr = "[::]:%d"
 root_domain = ".s3.garage"
 
@@ -85,7 +86,7 @@ api_bind_addr = "[::]:%d"
 admin_token = "%s"
 metrics_token = "%s"
 `, in.ReplicationFactor, Ports.RPC, in.RPCPublicAddr, in.Secrets.RPCSecret, peers,
-		Ports.S3, Ports.Web, Ports.Admin, in.Secrets.AdminToken, in.Secrets.MetricsToken)
+		in.Region, Ports.S3, Ports.Web, Ports.Admin, in.Secrets.AdminToken, in.Secrets.MetricsToken)
 }
 
 // ComposeInput is everything docker-compose.yml depends on.

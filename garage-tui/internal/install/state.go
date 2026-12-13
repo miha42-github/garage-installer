@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"garage-tui/internal/config"
@@ -25,6 +28,62 @@ type State struct {
 	Done          map[string]bool `json:"done"`
 	StartedAt     time.Time       `json:"startedAt"`
 	ClusterFile   string          `json:"clusterFile,omitempty"`
+	// Peers are the other nodes of a multi-node install. Settings, Facts,
+	// RPCPublicAddr and NodeID above describe the first node.
+	Peers []PeerState `json:"peers,omitempty"`
+}
+
+// PeerState is one further node of the install.
+type PeerState struct {
+	Host          string `json:"host"`
+	SSHUser       string `json:"sshUser"`
+	Facts         Facts  `json:"facts"`
+	RPCPublicAddr string `json:"rpcPublicAddr"`
+	NodeID        string `json:"nodeId,omitempty"`
+}
+
+// MaxNodes is the largest cluster the installer builds so far.
+const MaxNodes = 2
+
+// CheckHosts refuses a node list the installer can't build.
+func CheckHosts(hosts []string) error {
+	if len(hosts) == 0 {
+		return errors.New("no node given")
+	}
+	if len(hosts) > MaxNodes {
+		return fmt.Errorf("installing %d nodes isn't built yet; %d at most", len(hosts), MaxNodes)
+	}
+	seen := map[string]bool{}
+	for _, h := range hosts {
+		k := strings.ToLower(strings.TrimSpace(h))
+		if k == "" {
+			return errors.New("a node has no host")
+		}
+		if seen[k] {
+			return fmt.Errorf("%s is listed twice; a cluster needs separate machines", h)
+		}
+		seen[k] = true
+	}
+	return nil
+}
+
+// Hosts lists every node of the install, the first one first.
+func (s *State) Hosts() []string {
+	h := []string{s.Settings.Host}
+	for _, p := range s.Peers {
+		h = append(h, p.Host)
+	}
+	return h
+}
+
+// SameNodes reports whether an unfinished install targets these nodes.
+func (s *State) SameNodes(user string, hosts []string) bool {
+	return s.Settings.SSHUser == user && slices.EqualFunc(s.Hosts(), hosts, strings.EqualFold)
+}
+
+// AddPeer records another node of a new install.
+func (s *State) AddPeer(host, user string, f *Facts, rpcPublicIP string) {
+	s.Peers = append(s.Peers, PeerState{Host: host, SSHUser: user, Facts: *f, RPCPublicAddr: net.JoinHostPort(rpcPublicIP, fmt.Sprint(Ports.RPC))})
 }
 
 // StatePath returns ~/.garage-installer/state/<cluster>.install.json.

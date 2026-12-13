@@ -68,7 +68,7 @@ func TestLiveMetricsLoad(t *testing.T) {
 	// content, because Garage deduplicates identical blocks.
 	const objects, size = 3, 2 << 20
 	logf := func(f string, a ...any) { t.Logf(f, a...) }
-	err = WithScratchBucket(ctx, c, garage.New(c), logf, func(s3 *minio.Client, bucket string) error {
+	err = WithScratchBucket(ctx, c, garage.New(c), cfg.Cluster.S3Region(), logf, func(s3 *minio.Client, bucket string) error {
 		var written []string
 		defer func() {
 			for _, k := range written {

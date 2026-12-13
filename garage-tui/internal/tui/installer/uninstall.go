@@ -10,7 +10,6 @@ import (
 
 	"garage-tui/internal/config"
 	"garage-tui/internal/install"
-	"garage-tui/internal/sshexec"
 	"garage-tui/internal/tui/nav"
 	"garage-tui/internal/tui/screens"
 	"garage-tui/internal/tui/style"
@@ -35,7 +34,6 @@ type UninstallModel struct {
 	phase   uPhase
 	width   int
 	u       *install.Uninstaller
-	client  *sshexec.Client
 	dialog  screens.ConfirmDialog
 	log     []string
 	err     string
@@ -44,16 +42,28 @@ type UninstallModel struct {
 	quit    bool
 }
 
-// NewUninstall builds the uninstall flow for an already-connected node.
-func NewUninstall(cfg *config.GarageClusterFile, client *sshexec.Client) UninstallModel {
-	n := cfg.Nodes[0]
-	return UninstallModel{
-		client: client,
-		u:      &install.Uninstaller{Conn: client, Cluster: cfg},
-		dialog: screens.NewDeleteDialog("Stop and remove Garage on "+n.Host,
-			fmt.Sprintf("This stops and removes the garage container and image for cluster %q.\nData is kept unless you choose to delete it next.\nType the cluster name to confirm:", cfg.ClusterName),
-			cfg.ClusterName),
+// NewUninstall builds the uninstall flow for a cluster whose nodes have
+// been connected to (or found unreachable).
+func NewUninstall(cfg *config.GarageClusterFile, nodes []install.UninstallNode) UninstallModel {
+	text := fmt.Sprintf("This stops and removes the garage container and image for cluster %q.\nData is kept unless you choose to delete it next.\n", cfg.ClusterName)
+	for _, n := range nodes {
+		if n.Err != nil {
+			text += fmt.Sprintf("%s can't be reached and will be left as it is; run this again once it is back.\n", n.Node.Host)
+		}
 	}
+	return UninstallModel{
+		u: &install.Uninstaller{Cluster: cfg, Nodes: nodes},
+		dialog: screens.NewDeleteDialog("Stop and remove Garage on "+nodeHosts(cfg),
+			text+"Type the cluster name to confirm:", cfg.ClusterName),
+	}
+}
+
+func nodeHosts(cfg *config.GarageClusterFile) string {
+	var h []string
+	for _, n := range cfg.Nodes {
+		h = append(h, n.Host)
+	}
+	return strings.Join(h, " and ")
 }
 
 func (m UninstallModel) Init() tea.Cmd { return nil }
@@ -87,10 +97,13 @@ func (m UninstallModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		switch m.phase {
 		case uStopping:
-			n := m.u.Cluster.Nodes[0]
 			m.phase = uAskData
+			var where []string
+			for _, n := range m.u.Cluster.Nodes {
+				where = append(where, n.Workdir+" on "+n.Host)
+			}
 			m.dialog = screens.NewDeleteDialog("Delete Garage's data?",
-				fmt.Sprintf("Delete %s on %s: all objects, metadata, garage.toml and the compose file.\nThis cannot be undone. Type the cluster name to delete, or press Esc to keep the data:", n.Workdir, n.Host),
+				fmt.Sprintf("Delete %s: all objects, metadata, garage.toml and the compose file.\nThis cannot be undone. Type the cluster name to delete, or press Esc to keep the data:", strings.Join(where, " and ")),
 				m.u.Cluster.ClusterName)
 		case uDeleting:
 			m.deleted = true
@@ -190,13 +203,15 @@ func (m UninstallModel) Body(width int) string {
 		if m.deleted {
 			b.WriteString("  Data deleted.\n")
 		} else {
-			b.WriteString(fmt.Sprintf("  Data kept in %s on %s.\n", m.u.Cluster.Nodes[0].Workdir, m.u.Cluster.Nodes[0].Host))
+			for _, n := range m.u.Cluster.Nodes {
+				b.WriteString(fmt.Sprintf("  Data kept in %s on %s.\n", n.Workdir, n.Host))
+			}
 		}
 		b.WriteString(fmt.Sprintf("  Cluster file moved to %s (not deleted: it holds the cluster's secrets).\n", m.moved))
 		b.WriteString("  Docker and the service user were not touched.")
 		body = b.String()
 	case uFailed:
-		body = style.Err.Render("Uninstall stopped: "+m.err) + "\n\n" + style.Dim.Render("Nothing after this step was done. The cluster file is unchanged.")
+		body = style.Err.Render("Uninstall stopped: "+m.err) + "\n\n" + style.Dim.Render("Nothing after this step was done. The cluster file is unchanged; uninstall again once the problem is fixed.")
 	}
 	if len(m.log) > 0 {
 		body += "\n\n" + renderLog(m.log, 8)
