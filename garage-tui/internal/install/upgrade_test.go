@@ -3,6 +3,8 @@ package install
 import (
 	"strings"
 	"testing"
+
+	"garage-tui/internal/config"
 )
 
 func TestCheckUpgrade(t *testing.T) {
@@ -79,5 +81,34 @@ func TestParseSpace(t *testing.T) {
 	}
 	if _, _, err := parseSpace("du: no such file"); err == nil {
 		t.Error("garbage accepted")
+	}
+}
+
+func TestAdoptedComposeNeedsNoMarker(t *testing.T) {
+	wizard := "services:\n  garage:\n    image: " + Image + ":v2.1.0\n"
+	own := &Upgrade{Cluster: &config.GarageClusterFile{}}
+	if _, err := own.composeVersion(wizard); err == nil {
+		t.Error("a garage-tui cluster accepted a compose file it didn't write")
+	}
+	adopted := &Upgrade{Cluster: &config.GarageClusterFile{AdoptedFrom: AdoptedFromWizard}}
+	if v, err := adopted.composeVersion(wizard); err != nil || v != "v2.1.0" {
+		t.Errorf("adopted: %q, %v", v, err)
+	}
+}
+
+func TestSameMounts(t *testing.T) {
+	inspect := []byte(`[{"Source":"/s/meta","Destination":"/var/lib/garage/meta"},{"Source":"/s/data","Destination":"/var/lib/garage/data"}]`)
+	compose := func(data string) []byte {
+		return []byte(`{"services":{"garage":{"volumes":[{"source":"/s/meta","target":"/var/lib/garage/meta"},{"source":"` + data + `","target":"/var/lib/garage/data"}]}}}`)
+	}
+	if err := SameMounts(inspect, compose("/s/data")); err != nil {
+		t.Errorf("matching mounts: %v", err)
+	}
+	// $HOME resolving elsewhere would start Garage on an empty folder.
+	if err := SameMounts(inspect, compose("/root/data")); err == nil {
+		t.Error("a different data folder was accepted")
+	}
+	if err := SameMounts(inspect, []byte(`{"services":{}}`)); err == nil {
+		t.Error("a compose file without the service was accepted")
 	}
 }

@@ -86,6 +86,12 @@ func ComposeVersion(compose string) (string, error) {
 	if !strings.Contains(compose, generatedMarker) {
 		return "", errors.New("docker-compose.yml wasn't written by garage-tui")
 	}
+	return imageTag(compose)
+}
+
+// imageTag is the Garage image tag in any compose file, such as one the Deno
+// wizard wrote. Only ComposeVersion insists on garage-tui's own.
+func imageTag(compose string) (string, error) {
 	m := imageRE.FindStringSubmatch(compose)
 	if m == nil {
 		return "", fmt.Errorf("docker-compose.yml has no %s image line", Image)

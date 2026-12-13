@@ -142,6 +142,27 @@ func SetComposeVersion(compose, tag string) (string, error) {
 	return compose[:loc[2]] + tag + compose[loc[3]:], nil
 }
 
+// composeVersion reads a node's image tag. An adopted cluster's compose file
+// isn't garage-tui's, so only that line is required of it.
+func (u *Upgrade) composeVersion(compose string) (string, error) {
+	if u.Cluster.AdoptedFrom != "" {
+		return imageTag(compose)
+	}
+	return ComposeVersion(compose)
+}
+
+// rewriteFile replaces a file's content, keeping its mode: a file garage-tui
+// didn't write stays as readable as its owner left it.
+func rewriteFile(ctx context.Context, conn Conn, p, content string) error {
+	q, tmp := sshexec.ShellQuote(p), sshexec.ShellQuote(p+".tmp")
+	cctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+	if _, err := conn.RunInput(cctx, "cp -p "+q+" "+tmp+" && cat > "+tmp+" && mv -f "+tmp+" "+q, []byte(content)); err != nil {
+		return fmt.Errorf("writing %s: %s", p, remoteErr(err))
+	}
+	return nil
+}
+
 // Upgrade runs the version change on an established cluster.
 type Upgrade struct {
 	Cluster *config.GarageClusterFile
@@ -380,7 +401,7 @@ func (u *Upgrade) node(ctx context.Context, m *Member) error {
 	if err != nil {
 		return err
 	}
-	version, err := ComposeVersion(compose)
+	version, err := u.composeVersion(compose)
 	if err != nil {
 		return err
 	}
@@ -409,7 +430,7 @@ func (u *Upgrade) node(ctx context.Context, m *Member) error {
 		if err != nil {
 			return err
 		}
-		if err := (&Engine{Conn: m.Conn}).writeFile(ctx, m.file("docker-compose.yml"), next); err != nil {
+		if err := rewriteFile(ctx, m.Conn, m.file("docker-compose.yml"), next); err != nil {
 			return err
 		}
 	}
@@ -488,7 +509,7 @@ func (u *Upgrade) Rollback(ctx context.Context) error {
 			return err
 		}
 		composes[i] = c
-		v, err := ComposeVersion(c)
+		v, err := u.composeVersion(c)
 		if err != nil {
 			return err
 		}
@@ -506,7 +527,7 @@ func (u *Upgrade) Rollback(ctx context.Context) error {
 		}
 	}
 	for i, m := range u.Nodes {
-		if v, _ := ComposeVersion(composes[i]); v != s.To {
+		if v, _ := u.composeVersion(composes[i]); v != s.To {
 			u.logf("%s was never upgraded: its metadata is kept", m.Node.Host)
 			continue
 		}

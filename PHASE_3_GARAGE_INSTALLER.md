@@ -501,7 +501,7 @@ The target is the running legacy-node-1/legacy-node-2 cluster, run as `mediumroa
 |---|---|---|
 | **D0** | **Read-only survey**: Garage version, layout and zones, `replication_factor`, data and metadata sizes, the wizard's compose and `garage.toml` layout, the user running the containers, free disk, any existing backup | Findings in §12; the §16.4 questions each have an answer or a decision for you. |
 | **D1** | **Adopt the legacy cluster** (§16.3): a new cluster file, `config.json` untouched and backed up. *Done 2026-12-13 (§12).* | `garage-tui -cluster <name>` shows the same cluster as the no-flag default; `config.json` SHA-256 unchanged. |
-| **D2** | **Upgrade legacy-node-1/legacy-node-2 to 2.6** in place, using C5's operation | Both on 2.6, healthy, objects readable and writable, keys unchanged. |
+| **D2** | **Upgrade legacy-node-1/legacy-node-2 to 2.6** in place, using C5's operation. *Done 2026-12-13 (§12).* | Both on 2.6, healthy, objects readable and writable, keys unchanged. |
 | **D3** | **Prepare the third node:** `mediumroast` and Docker on legacy-node-3; configurable ports and container name (D11, §16.6); a throwaway three-node trial on non-standard ports beside the running cluster | Trial healthy; install, uninstall, monitoring and the failure test work; the legacy containers, ports and data are untouched, checked before and after. |
 | **D4** | **Extend to three nodes** (§16.4): join legacy-node-3 to the running cluster | Three healthy nodes; resync finished; the replication-factor decision (§16.4) carried out. |
 | **D5** | Three-node failure test (§13.4) and the D6 `consistency_mode` choice | Results in §12; §5 and §13 corrected if needed. |
@@ -677,7 +677,16 @@ Garage stopped on `mac-node-2`; everything asked through `mac-node-1`.
 **D1 adoption (2026-12-13), with `garage-tui adopt`.**
 - The wizard's `config.json` held **different RPC and admin secrets from the running nodes**, as did both backup copies of it: left over from an earlier install. The nodes agree with each other, so the new cluster file records theirs.
 - `config.json` unchanged (same SHA-256). Nothing on either node changed.
-- An adopted cluster can't be uninstalled from garage-tui, and `upgrade` doesn't accept it yet (needed for D2).
+- An adopted cluster can't be uninstalled from garage-tui. `upgrade` accepts it and changes only the image tag, after checking on every node that compose owns the running container and resolves the same volume folders.
+
+**D2 upgrade of the legacy cluster, 2.1.0 → 2.6.0 (2026-12-13).**
+- `--one-node` first, then the second node about 4 minutes later. 18 s and 13 s from stop to healthy. No rollback needed.
+- 4 buckets and 1 key matched by count and size; the test object read back through both nodes.
+- Afterwards: both nodes healthy, 256/256 partitions, resync queue empty, no restarts, no errors in the last minute checked, and the application's requests being served.
+- The application sends to one node at a time and moved between them across the two restarts. Errors seen on the second node during the first restart date from that window only.
+- Not checked: object contents against the backup's checksums.
+
+**Decision (2026-12-13): three copies on three nodes** (`replication_factor = 3`), so reads and writes keep working with any one node down. It needs the unsupported replication-factor change and a full stop (§16.4); rehearse it on the mac pair plus a third node first, or on the trial cluster of D3.
 
 
 ---

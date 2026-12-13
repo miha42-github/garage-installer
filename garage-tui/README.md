@@ -203,7 +203,7 @@ compose file, checks that they agree with each other, and writes
 `~/.garage-installer/clusters/NAME.json` (0600). The secrets come from the
 nodes; it says so if `config.json` holds different ones. Nothing on a node changes and
 `config.json` is left as it is. Uninstall is refused for adopted clusters.
-`upgrade` doesn't accept them yet.
+`upgrade` accepts them and changes only the image tag.
 
 ### Upgrading Garage
 

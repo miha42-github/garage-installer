@@ -2,6 +2,7 @@ package install
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -108,6 +109,10 @@ func RunUpgrade(ctx context.Context, o UpgradeOptions, in io.Reader, out io.Writ
 	for _, m := range members {
 		p("  %-20s stops, metadata is copied, starts on %s", m.Node.Host, st.To)
 	}
+	if cfg.AdoptedFrom != "" {
+		p("  Adopted cluster: only the image tag in each docker-compose.yml changes.")
+	}
+	p("  A test bucket and key are created for the run and removed at the end.")
 	p("")
 	if len(members) > 1 {
 		p("One node at a time. Reads continue; WRITES FAIL while a node is restarting.")
@@ -167,16 +172,20 @@ func RunUpgrade(ctx context.Context, o UpgradeOptions, in io.Reader, out io.Writ
 // surveyUpgrade reads every node and changes nothing.
 func surveyUpgrade(ctx context.Context, o UpgradeOptions, cfg *config.GarageClusterFile, members []*Member, p func(string, ...any)) (*UpgradeState, error) {
 	p("survey (read-only):")
-	from := ""
-	for _, m := range members {
-		if err := verifyWorkdir(ctx, m.Conn, m.Facts.Workdir); err != nil {
-			return nil, fmt.Errorf("%s: %w", m.Node.Host, err)
+	u := &Upgrade{Cluster: cfg}
+	adopted := cfg.AdoptedFrom != ""
+	from, region := "", ""
+	for i, m := range members {
+		if !adopted {
+			if err := verifyWorkdir(ctx, m.Conn, m.Facts.Workdir); err != nil {
+				return nil, fmt.Errorf("%s: %w", m.Node.Host, err)
+			}
 		}
 		compose, err := m.cat(ctx, "docker-compose.yml")
 		if err != nil {
 			return nil, err
 		}
-		v, err := ComposeVersion(compose)
+		v, err := u.composeVersion(compose)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", m.Node.Host, err)
 		}
@@ -184,6 +193,19 @@ func surveyUpgrade(ctx context.Context, o UpgradeOptions, cfg *config.GarageClus
 			return nil, fmt.Errorf("the nodes run different versions (%s and %s); sort that out first", from, v)
 		}
 		from = v
+		// The region is what the nodes run with, whatever the cluster file says.
+		toml, err := m.cat(ctx, "garage.toml")
+		if err != nil {
+			return nil, err
+		}
+		r := tomlValue(toml, "s3_region")
+		if r == "" || (i > 0 && r != region) {
+			return nil, fmt.Errorf("%s: s3_region is %q, expected the same value on every node", m.Node.Host, r)
+		}
+		region = r
+		if err := composeManages(ctx, m); err != nil {
+			return nil, fmt.Errorf("%s: %w", m.Node.Host, err)
+		}
 		// The metadata is copied onto the same disk.
 		out, err := m.exec(ctx, 2*time.Minute, fmt.Sprintf("du -sk %s | cut -f1; df -Pk %s | tail -1 | awk '{print $4}'",
 			sshexec.ShellQuote(m.file("meta")), sshexec.ShellQuote(m.Facts.Workdir)))
@@ -223,7 +245,7 @@ func surveyUpgrade(ctx context.Context, o UpgradeOptions, cfg *config.GarageClus
 	p("  healthy, %d of %d nodes, %d buckets, %d keys", h.StorageNodesUp, len(members), len(inv.Buckets), len(inv.Keys))
 	now := time.Now().UTC()
 	return &UpgradeState{
-		Cluster: o.Cluster, From: from, To: to, Region: cfg.Cluster.S3Region(),
+		Cluster: o.Cluster, From: from, To: to, Region: region,
 		Stamp: now.Format("20060102t150405"), Done: map[string]bool{}, StartedAt: now,
 	}, nil
 }
@@ -238,4 +260,61 @@ func parseSpace(out string) (need, free int64, err error) {
 		free, err = strconv.ParseInt(f[1], 10, 64)
 	}
 	return need, free, err
+}
+
+// composeManages confirms that `up -d` would replace the running container with
+// one on the same files and folders: compose must own it, and resolve its
+// volumes to what is mounted now. Otherwise Garage could start on empty ones.
+func composeManages(ctx context.Context, m *Member) error {
+	running, err := m.exec(ctx, checkTimeout, m.Facts.dockerCmd("inspect -f '{{.Id}}' garage"))
+	if err != nil {
+		return fmt.Errorf("no garage container: %w", err)
+	}
+	owned, err := m.exec(ctx, time.Minute, m.Facts.composeCmd("ps -q garage"))
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(owned) != strings.TrimSpace(running) {
+		return errors.New("the garage container doesn't belong to the compose file in the workdir")
+	}
+	mounts, err := m.exec(ctx, checkTimeout, m.Facts.dockerCmd("inspect -f '{{json .Mounts}}' garage"))
+	if err != nil {
+		return err
+	}
+	resolved, err := m.exec(ctx, time.Minute, m.Facts.composeCmd("config --format json"))
+	if err != nil {
+		return err
+	}
+	return SameMounts([]byte(mounts), []byte(resolved))
+}
+
+// SameMounts compares `docker inspect` mounts with the garage service's
+// volumes in `docker compose config --format json`.
+func SameMounts(inspect, config []byte) error {
+	var mounted []struct{ Source, Destination string }
+	if err := json.Unmarshal(inspect, &mounted); err != nil {
+		return fmt.Errorf("reading the container's mounts: %w", err)
+	}
+	var file struct {
+		Services map[string]struct {
+			Volumes []struct{ Source, Target string }
+		}
+	}
+	if err := json.Unmarshal(config, &file); err != nil {
+		return fmt.Errorf("reading the compose file: %w", err)
+	}
+	want := file.Services["garage"].Volumes
+	if len(want) == 0 || len(want) != len(mounted) {
+		return fmt.Errorf("the compose file has %d volumes, the running container %d", len(want), len(mounted))
+	}
+	have := map[string]string{}
+	for _, v := range mounted {
+		have[v.Destination] = v.Source
+	}
+	for _, v := range want {
+		if have[v.Target] != v.Source {
+			return fmt.Errorf("%s is mounted from %q, but the compose file says %q", v.Target, have[v.Target], v.Source)
+		}
+	}
+	return nil
 }
