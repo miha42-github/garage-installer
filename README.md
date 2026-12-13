@@ -139,7 +139,8 @@ the cluster name.
   back up first.
 - **Uninstall** keeps the data unless you ask for it to be deleted.
 
-Every flag and key: [`garage-tui/README.md`](garage-tui/README.md).
+More: [`docs/`](docs/README.md). Every flag and key:
+[`garage-tui/README.md`](garage-tui/README.md).
 
 ## Coming from the Deno wizard
 
@@ -158,7 +159,8 @@ hand (`docker compose down` in its work directory on each node), or with the
 wizard's last release,
 [v0.1.2](https://github.com/miha42-github/garage-installer/releases/tag/v0.1.2),
 if you haven't upgraded or extended it. The wizard's source is still in `src/`
-and its guides in [`docs/`](docs/README.md).
+and its guides in the
+[v0.1.2 tag](https://github.com/miha42-github/garage-installer/tree/v0.1.2/docs).
 
 ## What is on a node
 
