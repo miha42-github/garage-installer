@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Changed
+- Documentation rewritten for garage-tui; planning documents moved to `docs/plans/`.
+- Examples default to region `us-east-1`, work over HTTPS with a private authority, and need Node.js 22.
+- The AWS CLI examples no longer change saved AWS profiles or delete anything they didn't create. The Express example listens on this computer only.
+
+### Added
+- `examples/web-ui/`, a browser interface for a cluster.
+- A documentation check on pull requests.
+
+### Removed
+- The Deno wizard's guides (they remain in the v0.1.2 tag).
+
+---
+
 ## [0.3.0] - 2026-12-13
 
 ### Added
