@@ -69,14 +69,14 @@ Unchanged since 2025-11-16.
 `docker run` command was used once, over HTTPS; the script has not been run
 against Docker.
 
-## 3. Decisions needed before Stage B
+## 3. Decisions (agreed 2026-12-13)
 
-| # | Question | Recommendation |
-|---|---|---|
-| D1 | Delete the wizard's guides, or keep them? | Delete. They remain in git history and in the v0.1.2 tag. |
-| D2 | Remove the wizard's source (`src/`, `mod.ts`, Deno files)? | Not yet: it is the only tool that uninstalls a wizard cluster. Remove it once garage-tui can uninstall adopted clusters. |
-| D3 | Old planning documents: archive or delete? | Move to `docs/plans/archive/`. |
-| D4 | Does `FUTURES.md` stay in the root? | Move to `docs/plans/ROADMAP.md` and prune what shipped. |
+| # | Decision |
+|---|---|
+| D1 | Delete the wizard's guides. They remain in git history and in the v0.1.2 tag. |
+| D2 | Keep the wizard's source (`src/`, `mod.ts`, Deno files) for now: it is the only tool that uninstalls a wizard cluster. Remove it once garage-tui can uninstall adopted clusters. |
+| D3 | Move old planning documents to `docs/plans/archive/`. |
+| D4 | Move `FUTURES.md` to `docs/plans/ROADMAP.md` and prune what has shipped. |
 
 ## 4. Target layout
 
