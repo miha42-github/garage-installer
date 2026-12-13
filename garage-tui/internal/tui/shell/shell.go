@@ -203,8 +203,11 @@ func (c Cluster) describe() string {
 		kind = map[int]string{1: "single", 2: "dual", 3: "triple"}[len(c.Cfg.Nodes)]
 	}
 	src := "garage-tui"
-	if c.Legacy {
+	switch {
+	case c.Legacy:
 		src = "Deno wizard"
+	case c.Cfg.AdoptedFrom != "":
+		src = "Deno wizard (adopted)"
 	}
 	return fmt.Sprintf("%s · %d node(s) · Garage %s · installed by %s", kind, len(c.Cfg.Nodes), c.Cfg.Cluster.GarageVersion, src)
 }
@@ -463,7 +466,8 @@ func (m Model) open() (tea.Model, tea.Cmd) {
 }
 
 func (m Model) canUninstall() bool {
-	return m.current != nil && !m.current.Legacy && m.current.Cfg != nil && len(m.current.Cfg.Nodes) > 0
+	return m.current != nil && !m.current.Legacy && m.current.Cfg != nil && len(m.current.Cfg.Nodes) > 0 &&
+		m.current.Cfg.AdoptedFrom == ""
 }
 
 type uninstallReadyMsg struct {

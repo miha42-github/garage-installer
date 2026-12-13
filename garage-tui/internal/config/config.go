@@ -75,6 +75,9 @@ type GarageClusterFile struct {
 	Nodes          []Node  `json:"nodes"`
 	Cluster        Cluster `json:"cluster"`
 	InstalledAt    string  `json:"installedAt,omitempty"`
+	// AdoptedFrom is set on a cluster garage-tui didn't install, such as
+	// "deno-wizard". Its files on the nodes aren't garage-tui's.
+	AdoptedFrom string `json:"adoptedFrom,omitempty"`
 }
 
 // BaseDir returns ~/.garage-installer.

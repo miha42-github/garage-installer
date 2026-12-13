@@ -500,7 +500,7 @@ The target is the running legacy-node-1/legacy-node-2 cluster, run as `mediumroa
 | # | Milestone | Done when |
 |---|---|---|
 | **D0** | **Read-only survey**: Garage version, layout and zones, `replication_factor`, data and metadata sizes, the wizard's compose and `garage.toml` layout, the user running the containers, free disk, any existing backup | Findings in §12; the §16.4 questions each have an answer or a decision for you. |
-| **D1** | **Adopt the legacy cluster** (§16.3): a new cluster file, `config.json` untouched and backed up | `garage-tui -cluster <name>` shows the same cluster as the no-flag default; `config.json` SHA-256 unchanged. |
+| **D1** | **Adopt the legacy cluster** (§16.3): a new cluster file, `config.json` untouched and backed up. *Done 2026-12-13 (§12).* | `garage-tui -cluster <name>` shows the same cluster as the no-flag default; `config.json` SHA-256 unchanged. |
 | **D2** | **Upgrade legacy-node-1/legacy-node-2 to 2.6** in place, using C5's operation | Both on 2.6, healthy, objects readable and writable, keys unchanged. |
 | **D3** | **Prepare the third node:** `mediumroast` and Docker on legacy-node-3; configurable ports and container name (D11, §16.6); a throwaway three-node trial on non-standard ports beside the running cluster | Trial healthy; install, uninstall, monitoring and the failure test work; the legacy containers, ports and data are untouched, checked before and after. |
 | **D4** | **Extend to three nodes** (§16.4): join legacy-node-3 to the running cluster | Three healthy nodes; resync finished; the replication-factor decision (§16.4) carried out. |
@@ -662,6 +662,22 @@ Garage stopped on `mac-node-2`; everything asked through `mac-node-1`.
 - Afterwards all 208 objects matched by checksum, content type and metadata through both nodes, with the key created before the upgrade; bucket, object and key counts unchanged; resync queue empty, no resync errors.
 - Error lines on the first upgraded node all date from the moment the second was stopped (a table sync lost its peer).
 - Not measured: how long writes fail during each restart, and the objects were not re-read between the rollback and the second run.
+
+**D0 survey of the legacy cluster (2026-12-13, read-only; third node not yet reached).**
+- Both nodes: Ubuntu 26.04.1, Docker 29.1.3 with the compose plugin, containers run as `mediumroast` (uid 1002, in the `docker` group), host networking, `restart: unless-stopped`.
+- Garage 2.1.0, `replication_factor = 2`, zones `zone1`/`zone2`, 200 GB each, layout version 1, healthy, resync queue empty. `s3_region = "garage"`.
+- Files are the Deno wizard's, in `~/storage/garage`; the compose file mounts `$HOME/...` paths and has no garage-tui marker, so `upgrade` refuses it today.
+- Small: about 75 MB of data and under 20 MB of metadata per node. Three named buckets (about 2,660 objects), one empty unnamed bucket, one key with read and write.
+- **In active use** by an application, continuously. **No backup outside the cluster was found**: one of the buckets holds the application's backups, on the same two disks, and no snapshot schedule or cron job exists.
+- Each node's log shows long periods of failing to reach the other in the last day, matching the other node's reboot or absence. Writes fail during those.
+- **Third node, later the same day:** `mediumroast` created; Ubuntu 26.04.1, Docker 29.1.3 with compose, ports 3900–3903 free, reaches both nodes on 3901 and they reach it. The installer's checks pass for 2.1.0 with workdir `~/storage/garage`. Unlike the other two, storage is not a separate disk: it is XFS on an LVM volume over two disks with no mirroring seen. The preflight reports a missing parent of the workdir as "not writable" (to fix).
+- **Backup taken** (the legacy cluster's objects, before any change): 2,661 objects, 235 MiB, one tar per bucket with a manifest of checksums and metadata, read with a temporary read-only key that was then deleted. Verified object by object, then copied to a NAS export and checked there with `sha256sum`. It does not hold keys or settings.
+- The NAS refuses a non-root user over NFS even in a folder that user owns, so the copy to it was made as root.
+
+**D1 adoption (2026-12-13), with `garage-tui adopt`.**
+- The wizard's `config.json` held **different RPC and admin secrets from the running nodes**, as did both backup copies of it: left over from an earlier install. The nodes agree with each other, so the new cluster file records theirs.
+- `config.json` unchanged (same SHA-256). Nothing on either node changed.
+- An adopted cluster can't be uninstalled from garage-tui, and `upgrade` doesn't accept it yet (needed for D2).
 
 
 ---

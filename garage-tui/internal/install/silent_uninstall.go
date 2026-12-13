@@ -63,6 +63,9 @@ func RunSilentUninstall(ctx context.Context, o UninstallOptions, out io.Writer) 
 		return err
 	}
 
+	if cfg.AdoptedFrom != "" {
+		return UsageError{"cluster " + o.Cluster + " was adopted, not installed by garage-tui, and can't be uninstalled here"}
+	}
 	if op := Unfinished(o.Cluster); op != "" {
 		return fmt.Errorf("cluster %s has an unfinished %s: finish it, or run `garage-tui %s --cluster %s --rollback`, then uninstall", o.Cluster, op, op, o.Cluster)
 	}

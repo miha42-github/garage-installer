@@ -28,6 +28,8 @@ func main() {
 			os.Exit(runInstall(os.Args[2:]))
 		case "add-node":
 			os.Exit(runAddNode(os.Args[2:]))
+		case "adopt":
+			os.Exit(runAdopt(os.Args[2:]))
 		case "upgrade":
 			os.Exit(runUpgrade(os.Args[2:]))
 		case "uninstall":
@@ -83,6 +85,10 @@ func usage() {
       Move a cluster to a newer Garage release of the same major version, one
       node at a time. Reads continue on two nodes; writes fail while a node
       restarts. Run it again to resume.
+
+  garage-tui adopt --name NAME --user USER [--from FILE]
+      Give a cluster installed by the Deno wizard a garage-tui cluster file.
+      Reads config.json and every node; changes neither.
 
   garage-tui node-setup --os ubuntu|macos --host HOST [--user garage] [--key FILE]
       Print the one-time checklist for preparing a node (the service user,
@@ -187,6 +193,32 @@ func runAddNode(args []string) int {
 		return 2
 	default:
 		fmt.Fprintln(os.Stderr, "garage-tui add-node:", err)
+		return 1
+	}
+}
+
+func runAdopt(args []string) int {
+	fs := flag.NewFlagSet("adopt", flag.ContinueOnError)
+	fs.Usage = usage
+	var o install.AdoptOptions
+	fs.StringVar(&o.Name, "name", "", "name of the new cluster file")
+	fs.StringVar(&o.User, "user", "", "service user that runs the containers on every node")
+	fs.StringVar(&o.From, "from", "", "the wizard's config file (default ~/.garage-installer/config.json)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	err := install.RunAdopt(ctx, o, os.Stdout)
+	var usageErr install.UsageError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &usageErr):
+		fmt.Fprintln(os.Stderr, "garage-tui adopt:", err)
+		return 2
+	default:
+		fmt.Fprintln(os.Stderr, "garage-tui adopt:", err)
 		return 1
 	}
 }

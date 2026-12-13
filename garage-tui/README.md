@@ -192,6 +192,19 @@ garage-tui install --silent --host NODE1 --host NODE2 --capacity 10 [--version v
 Both nodes must pass the checks before anything is written. Each gets its own
 zone, so every object has a copy on both. Three nodes can't be installed yet.
 
+### Adopting a Deno wizard cluster
+
+```bash
+garage-tui adopt --name NAME --user SERVICE_USER
+```
+
+Reads `~/.garage-installer/config.json` and each node's `garage.toml` and
+compose file, checks that they agree with each other, and writes
+`~/.garage-installer/clusters/NAME.json` (0600). The secrets come from the
+nodes; it says so if `config.json` holds different ones. Nothing on a node changes and
+`config.json` is left as it is. Uninstall is refused for adopted clusters.
+`upgrade` doesn't accept them yet.
+
 ### Upgrading Garage
 
 ```bash
