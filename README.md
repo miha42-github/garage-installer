@@ -208,8 +208,8 @@ cd garage-tui && make test
 ```
 
 Releases are built from a `v*` tag. Plans and test logs are in
-`PHASE_1…4_GARAGE_INSTALLER.md`, the roadmap in [`docs/plans/ROADMAP.md`](docs/plans/ROADMAP.md), and
-history in [`CHANGELOG.md`](CHANGELOG.md).
+[`docs/plans/`](docs/plans/), the roadmap in
+[`ROADMAP.md`](docs/plans/ROADMAP.md), and history in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Credits
 
