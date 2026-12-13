@@ -656,8 +656,8 @@ garage-installer/
 ├── mod.ts                      # Entry point
 ├── deno.json                   # Deno configuration & tasks
 ├── README.md                   # Main documentation
-├── FUTURES.md                  # Roadmap & planned features
-├── DOC_UPDATES.md             # Documentation improvement plan
+├── docs/plans/ROADMAP.md                  # Roadmap & planned features
+├── docs/plans/archive/DOC_UPDATES.md             # Documentation improvement plan
 │
 ├── src/
 │   ├── wizard.ts              # Main orchestration (2200+ lines)

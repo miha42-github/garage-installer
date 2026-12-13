@@ -8,7 +8,7 @@ import (
 )
 
 // SecretReveal is the one-shot display for a newly-created key's secret.
-// PHASE_2_GARAGE_INSTALLER.md §3 point 4: this is the only place a secret
+// docs/plans/PHASE_2_GARAGE_INSTALLER.md §3 point 4: this is the only place a secret
 // is ever shown, it's shown exactly once, and nothing about it — not the
 // secret, not even a truncated form — goes into the rolling event log or
 // anywhere else that might persist or scroll it out of easy view before

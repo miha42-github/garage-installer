@@ -1,5 +1,5 @@
 // Package poller fetches a full status Snapshot across both configured
-// nodes concurrently. See PHASE_1_GARAGE_INSTALLER.md §4's error-handling
+// nodes concurrently. See docs/plans/PHASE_1_GARAGE_INSTALLER.md §4's error-handling
 // philosophy: a failed fetch never blanks previously-good data — that's
 // enforced by the caller (internal/tui/update.go) merging Snapshot.Err
 // into the model rather than replacing the whole model, but this package

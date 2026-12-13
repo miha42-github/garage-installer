@@ -76,7 +76,7 @@ func TestSaveNew_RefusesExistingCluster(t *testing.T) {
 	}
 }
 
-// The hard requirement from PHASE_3_GARAGE_INSTALLER.md §6.2: no write
+// The hard requirement from docs/plans/PHASE_3_GARAGE_INSTALLER.md §6.2: no write
 // path in this package can touch the legacy config.json.
 func TestWrites_NeverTouchLegacyConfig(t *testing.T) {
 	home := withHome(t)

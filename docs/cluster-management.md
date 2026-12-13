@@ -692,7 +692,7 @@ For more troubleshooting, see the **[Troubleshooting Guide](troubleshooting.md)*
 5. Apply layout changes
 6. Wait for rebalancing
 
-**Planned**: See [FUTURES.md](../FUTURES.md) for roadmap on 3+ node support.
+**Planned**: See [FUTURES.md](plans/ROADMAP.md) for roadmap on 3+ node support.
 
 ### Changing Replication Factor
 

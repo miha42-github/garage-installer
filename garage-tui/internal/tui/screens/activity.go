@@ -16,7 +16,7 @@ import (
 	"garage-tui/internal/tui/style"
 )
 
-// ACTIVITY (PHASE_4_GARAGE_INSTALLER.md §4.3): htop's process table, for
+// ACTIVITY (docs/plans/PHASE_4_GARAGE_INSTALLER.md §4.3): htop's process table, for
 // Garage. Four tables, each sortable, filterable and pausable.
 
 // Column describes one table column. Key is what the filter and sort use.

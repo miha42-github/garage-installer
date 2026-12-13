@@ -1,5 +1,5 @@
 // Package installer is the Bubble Tea front end for `garage-tui install`
-// (PHASE_3_GARAGE_INSTALLER.md §4-§7). All the work happens in
+// (docs/plans/PHASE_3_GARAGE_INSTALLER.md §4-§7). All the work happens in
 // internal/install; this package only collects settings, shows results,
 // and runs install steps one tea.Cmd at a time so progress is visible and
 // Ctrl+C stops cleanly between steps (state is saved after each).

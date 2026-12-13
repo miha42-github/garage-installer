@@ -15,7 +15,7 @@ import (
 // [c]reate and [d]elete are wired in tui/update.go, not here — this
 // package stayed the "plain render function of state" shape from Phase 1
 // throughout Phase 2 too; screens never call garage.Client themselves
-// (PHASE_2_GARAGE_INSTALLER.md §3 point 5).
+// (docs/plans/PHASE_2_GARAGE_INSTALLER.md §3 point 5).
 func Buckets(width int, snap poller.Snapshot, hasSnapshot bool, selected int) string {
 	if !hasSnapshot {
 		return style.Dim.Render("Connecting to cluster…")

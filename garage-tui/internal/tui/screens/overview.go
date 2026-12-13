@@ -1,7 +1,7 @@
 // Package screens renders each tab's content as a plain string, given the
 // current data — no widget state of its own, no incremental redraw. Every
 // call is a fresh render from whatever poller.Snapshot it's handed
-// (PHASE_1_GARAGE_INSTALLER.md §4). Phase 1 has one screen (Overview);
+// (docs/plans/PHASE_1_GARAGE_INSTALLER.md §4). Phase 1 has one screen (Overview);
 // nodes/buckets/keys screens follow the same shape in Phase 1's milestone
 // M4.
 package screens
@@ -90,7 +90,7 @@ func writeNodeReachability(b *strings.Builder, snap poller.Snapshot) {
 // TruncateErr renders err as a single line capped at max characters. Real
 // SSH/docker errors here can be long, multi-clause, and occasionally
 // contain the remote command's stderr verbatim (see
-// PHASE_1_GARAGE_INSTALLER.md's live degrade test, which hit exactly
+// docs/plans/PHASE_1_GARAGE_INSTALLER.md's live degrade test, which hit exactly
 // this: a "container ... is not running" message from the Docker daemon
 // wrapped across several lines and pushed the rest of the panel around).
 // Truncating the string itself — rather than relying on the panel's width

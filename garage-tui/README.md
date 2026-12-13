@@ -4,7 +4,7 @@ One Go binary that **installs, monitors, manages and uninstalls** Garage
 clusters over SSH. It is a separate Go module, written in
 [Bubble Tea](https://github.com/charmbracelet/bubbletea), and has no
 runtime dependencies. For why it's Go and not another Deno UI, see
-[`../NEW_TUI_PLAN.md`](../NEW_TUI_PLAN.md).
+[`../NEW_TUI_PLAN.md`](../docs/plans/archive/NEW_TUI_PLAN.md).
 
 garage-tui is this repository's tool; the Deno wizard one level up is retired.
 Clusters of one to three nodes, on Ubuntu Linux (Docker) or macOS (Colima). For
@@ -73,7 +73,7 @@ content pane.
 
 A new key's secret is shown **once**, on its own screen, and is never
 logged or saved. Garage's admin API has almost no guard against mistakes
-(see [`PHASE_2_GARAGE_INSTALLER.md`](../PHASE_2_GARAGE_INSTALLER.md) §0).
+(see [`docs/plans/PHASE_2_GARAGE_INSTALLER.md`](../docs/plans/PHASE_2_GARAGE_INSTALLER.md) §0).
 Every change therefore needs a confirmation, and a delete needs you to
 type the exact name.
 
@@ -104,7 +104,7 @@ The Install screens start with the deployment type (1, 2 or 3 nodes) and then as
 
 garage-tui connects as an unprivileged `garage` user, so that user has to
 exist first. The full steps are in
-[`PHASE_3_GARAGE_INSTALLER.md`](../PHASE_3_GARAGE_INSTALLER.md) §4. In
+[`docs/plans/PHASE_3_GARAGE_INSTALLER.md`](../docs/plans/PHASE_3_GARAGE_INSTALLER.md) §4. In
 short:
 
 - **Ubuntu:**
@@ -317,13 +317,13 @@ make test        # go test ./... -race
 
 Installs, uninstalls and bucket/key changes were also checked by hand
 against real nodes, using the compiled binary. The test log for each stage
-is in [`PHASE_3_GARAGE_INSTALLER.md`](../PHASE_3_GARAGE_INSTALLER.md) §12.
+is in [`docs/plans/PHASE_3_GARAGE_INSTALLER.md`](../docs/plans/PHASE_3_GARAGE_INSTALLER.md) §12.
 
 ## Plans
 
 | Doc | Covers |
 |---|---|
-| [`PHASE_1_GARAGE_INSTALLER.md`](../PHASE_1_GARAGE_INSTALLER.md) | Status dashboard |
-| [`PHASE_2_GARAGE_INSTALLER.md`](../PHASE_2_GARAGE_INSTALLER.md) | Bucket/key administration |
-| [`PHASE_3_GARAGE_INSTALLER.md`](../PHASE_3_GARAGE_INSTALLER.md) | Platform-independent install: one to three nodes, upgrades, adoption and HTTPS; §12 is the test log |
-| [`PHASE_4_GARAGE_INSTALLER.md`](../PHASE_4_GARAGE_INSTALLER.md) | Monitoring v2: metrics, host stats, ACTIVITY, events |
+| [`docs/plans/PHASE_1_GARAGE_INSTALLER.md`](../docs/plans/PHASE_1_GARAGE_INSTALLER.md) | Status dashboard |
+| [`docs/plans/PHASE_2_GARAGE_INSTALLER.md`](../docs/plans/PHASE_2_GARAGE_INSTALLER.md) | Bucket/key administration |
+| [`docs/plans/PHASE_3_GARAGE_INSTALLER.md`](../docs/plans/PHASE_3_GARAGE_INSTALLER.md) | Platform-independent install: one to three nodes, upgrades, adoption and HTTPS; §12 is the test log |
+| [`docs/plans/PHASE_4_GARAGE_INSTALLER.md`](../docs/plans/PHASE_4_GARAGE_INSTALLER.md) | Monitoring v2: metrics, host stats, ACTIVITY, events |

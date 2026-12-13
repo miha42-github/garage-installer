@@ -12,7 +12,7 @@
 - [Quick Reference](quick-reference.md) - Command cheat sheet
 
 ## Configuration Guides
-- **[Integration Examples](../examples/)** - Complete AWS CLI and Node.js examples
+- **[Integration Examples](../examples)** - Complete AWS CLI and Node.js examples
 - [AWS CLI Configuration](aws-cli-configuration.md) - Complete AWS CLI setup with Garage
 - [Node.js + Express Integration](nodejs-express-integration.md) - Backend integration patterns
 - [State Persistence & Resume](state-persistence.md) - Understanding checkpoint/resume functionality
@@ -24,7 +24,7 @@
 - [FAQ](FAQ.md) - Secrets, rotating the RPC secret and admin token, leaked-secret response
 
 ## Project Information
-- [Future Roadmap](../FUTURES.md) - Planned features and improvements
+- [Future Roadmap](plans/ROADMAP.md) - Planned features and improvements
 - [Contributing Guide](../CONTRIBUTING.md) - How to contribute
 - [Changelog](../CHANGELOG.md) - Version history
 - [Build & Development](../README.md#development) - Building from source

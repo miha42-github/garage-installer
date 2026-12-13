@@ -338,7 +338,7 @@ Upgrade instructions will be provided in future releases.
 - **v0.3** - Major features (3+ nodes, monitoring) (Q2 2026)
 - **v1.0** - Production release (Q3 2026)
 
-See [FUTURES.md](FUTURES.md) for detailed roadmap.
+See [FUTURES.md](docs/plans/ROADMAP.md) for detailed roadmap.
 
 ---
 

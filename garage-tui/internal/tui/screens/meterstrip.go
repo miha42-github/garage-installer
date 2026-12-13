@@ -13,7 +13,7 @@ import (
 )
 
 // MeterStrip is the htop-style header of the Monitor tabs
-// (PHASE_4_GARAGE_INSTALLER.md §4.1): one row of meters per node, then a
+// (docs/plans/PHASE_4_GARAGE_INSTALLER.md §4.1): one row of meters per node, then a
 // cluster summary line. It renders width cells wide, no border.
 func MeterStrip(width int, snap poller.Snapshot) string {
 	nameW := 4

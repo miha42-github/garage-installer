@@ -1,6 +1,6 @@
 # Bucket & Key Admin Plan
 
-**[← Back to Main README](README.md)**
+**[← Back to Main README](../../../README.md)**
 
 This plan defines how to extend the installer with bucket administration and key/user management capabilities, including least-privilege users for object CRUD within a bucket.
 
@@ -58,17 +58,17 @@ Result: Key can CRUD objects in that bucket, but cannot perform global bucket ad
 
 ### Integration Points
 
-- [src/wizard.ts](src/wizard.ts):
+- [src/wizard.ts](../../../src/wizard.ts):
   - Add new entry path for Bucket & Key Admin mode.
   - Reuse existing config loading logic from validation flow when available.
   - Reuse existing SSH connection handling for node access.
 
-- [src/ssh/connection.ts](src/ssh/connection.ts):
+- [src/ssh/connection.ts](../../../src/ssh/connection.ts):
   - No major changes required.
   - Continue using exec wrappers for remote Garage CLI commands.
 
 - New module (recommended):
-  - [src/garage/admin.ts](src/garage/admin.ts)
+  - [src/garage/admin.ts](../../../src/garage/admin.ts)
   - Encapsulate Garage admin operations as typed methods:
     - `listBuckets`, `createBucket`, `bucketInfo`, `deleteBucket`
     - `listKeys`, `createKey`, `keyInfo`, `deleteKey`
@@ -157,9 +157,9 @@ Permissions:
 
 ## Phase 6: Documentation & Validation
 
-- Update [README.md](README.md) with new admin mode entry point.
-- Update [docs/quick-reference.md](docs/quick-reference.md) with new workflow commands.
-- Add troubleshooting notes in [docs/troubleshooting.md](docs/troubleshooting.md).
+- Update [README.md](../../../README.md) with new admin mode entry point.
+- Update [docs/quick-reference.md](../../quick-reference.md) with new workflow commands.
+- Add troubleshooting notes in [docs/troubleshooting.md](../../troubleshooting.md).
 
 ## Testing Plan
 

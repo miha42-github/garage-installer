@@ -1,5 +1,5 @@
 // Package install implements garage-tui's Garage installer
-// (PHASE_3_GARAGE_INSTALLER.md). It has no Bubble Tea imports: the TUI
+// (docs/plans/PHASE_3_GARAGE_INSTALLER.md). It has no Bubble Tea imports: the TUI
 // drives it through tea.Cmds, the same split as internal/garage and
 // internal/poller. Everything that touches a node goes through Runner
 // (an *sshexec.Client in practice); everything in this file is pure

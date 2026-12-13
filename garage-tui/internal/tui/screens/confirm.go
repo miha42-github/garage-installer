@@ -8,7 +8,7 @@ import (
 )
 
 // ConfirmMode distinguishes the two shapes of confirmation
-// PHASE_2_GARAGE_INSTALLER.md §3 requires: free-text entry for creating
+// docs/plans/PHASE_2_GARAGE_INSTALLER.md §3 requires: free-text entry for creating
 // something, and type-the-exact-name for deleting something. They share
 // a text-input mechanism but have different submit rules — ModeCreate
 // accepts any non-empty input, ModeDelete only accepts input that

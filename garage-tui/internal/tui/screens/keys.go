@@ -13,7 +13,7 @@ import (
 // 0 <= selected < len(snap.Keys) whenever snap.Keys is non-empty.
 //
 // [c]reate and [d]elete are wired in tui/update.go — same "screens never
-// call garage.Client" rule as Buckets (PHASE_2_GARAGE_INSTALLER.md §3
+// call garage.Client" rule as Buckets (docs/plans/PHASE_2_GARAGE_INSTALLER.md §3
 // point 5).
 func Keys(width int, snap poller.Snapshot, hasSnapshot bool, selected int) string {
 	if !hasSnapshot {

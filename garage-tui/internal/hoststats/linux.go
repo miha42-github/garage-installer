@@ -1,6 +1,6 @@
 // Package hoststats collects what Garage's /metrics can't tell us: the
 // host's CPU, memory, load, network and disk I/O, and the Garage
-// container's CPU and memory (PHASE_4_GARAGE_INSTALLER.md §3.2). Each poll
+// container's CPU and memory (docs/plans/PHASE_4_GARAGE_INSTALLER.md §3.2). Each poll
 // is one SSH exec reading /proc and the container's cgroup files: no
 // sudo, nothing installed, nothing written on the node.
 package hoststats

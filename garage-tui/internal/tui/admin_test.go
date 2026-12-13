@@ -310,7 +310,7 @@ func TestKeyCreate_FullFlow_OpensSecretRevealNotEventLog(t *testing.T) {
 
 	// The secret must never be in the event log, even transiently — this
 	// is the single most important property from
-	// PHASE_2_GARAGE_INSTALLER.md §3 point 4.
+	// docs/plans/PHASE_2_GARAGE_INSTALLER.md §3 point 4.
 	for _, e := range mm.events {
 		if strings.Contains(e, "topsecretvalue456") {
 			t.Fatalf("event log contains the secret: %q", e)

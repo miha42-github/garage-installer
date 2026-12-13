@@ -2,7 +2,7 @@
 // no arguments it opens the shell (internal/tui/shell): one TUI with
 // Clusters, Install, Monitor, Manage, Maintain and Uninstall. `garage-tui install
 // --silent ...` installs without any TUI, and `garage-tui monitor --json`
-// prints the monitor's data as JSON lines. See PHASE_3_GARAGE_INSTALLER.md.
+// prints the monitor's data as JSON lines. See docs/plans/PHASE_3_GARAGE_INSTALLER.md.
 package main
 
 import (

@@ -1,6 +1,6 @@
 # Garage Installer - Future Development
 
-**[← Back to Main README](README.md)**
+**[← Back to Main README](../../README.md)**
 
 This document tracks planned improvements, bug fixes, and future development for the Garage Installer project.
 
@@ -357,7 +357,7 @@ Want to work on any of these items? Here's how:
 5. **Update docs** - Keep documentation in sync
 6. **Small PRs** - Break large changes into reviewable chunks
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for detailed guidelines *(coming soon)*.
+See [CONTRIBUTING.md](../../CONTRIBUTING.md) for detailed guidelines *(coming soon)*.
 
 ---
 
@@ -403,4 +403,4 @@ Features are prioritized based on:
 
 **Last Updated**: November 16, 2025
 
-**[← Back to Main README](README.md)** | **[Documentation](docs/README.md)**
+**[← Back to Main README](../../README.md)** | **[Documentation](../README.md)**

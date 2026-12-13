@@ -32,11 +32,11 @@ GARAGE_USE_TUI=1 deno task dev
 `garage-tui/` is a **separate Go module** (Bubble Tea v2), not part of the
 Deno app. See [`garage-tui/README.md`](garage-tui/README.md) for commands,
 keys and testing, and the plans:
-[`NEW_TUI_PLAN.md`](NEW_TUI_PLAN.md) (why Go),
-[`PHASE_1_GARAGE_INSTALLER.md`](PHASE_1_GARAGE_INSTALLER.md) (status),
-[`PHASE_2_GARAGE_INSTALLER.md`](PHASE_2_GARAGE_INSTALLER.md) (bucket/key admin),
-[`PHASE_3_GARAGE_INSTALLER.md`](PHASE_3_GARAGE_INSTALLER.md) (install; §12 is the live test log),
-[`PHASE_4_GARAGE_INSTALLER.md`](PHASE_4_GARAGE_INSTALLER.md) (monitoring v2).
+[`docs/plans/archive/NEW_TUI_PLAN.md`](docs/plans/archive/NEW_TUI_PLAN.md) (why Go),
+[`docs/plans/PHASE_1_GARAGE_INSTALLER.md`](docs/plans/PHASE_1_GARAGE_INSTALLER.md) (status),
+[`docs/plans/PHASE_2_GARAGE_INSTALLER.md`](docs/plans/PHASE_2_GARAGE_INSTALLER.md) (bucket/key admin),
+[`docs/plans/PHASE_3_GARAGE_INSTALLER.md`](docs/plans/PHASE_3_GARAGE_INSTALLER.md) (install; §12 is the live test log),
+[`docs/plans/PHASE_4_GARAGE_INSTALLER.md`](docs/plans/PHASE_4_GARAGE_INSTALLER.md) (monitoring v2).
 
 ```bash
 cd garage-tui && go run .     # shell: Clusters, Install, Monitor, Manage, Maintain, Uninstall
@@ -178,6 +178,6 @@ Do **not** mock SSH/Docker in tests — the project avoids mock/prod divergence.
 | `docs/architecture.md` | System design |
 | `docs/troubleshooting.md` | Common issues |
 | `docs/state-persistence.md` | Checkpoint/resume details |
-| `FUTURES.md` | Roadmap (3+ nodes, TLS, monitoring) |
-| `garage-tui-design-spec.md` | Full TUI mock-ups and interaction spec |
-| `UI_REDESIGN.md` | TUI implementation strategy |
+| `docs/plans/ROADMAP.md` | Roadmap (3+ nodes, TLS, monitoring) |
+| `docs/plans/archive/garage-tui-design-spec.md` | Full TUI mock-ups and interaction spec |
+| `docs/plans/archive/UI_REDESIGN.md` | TUI implementation strategy |

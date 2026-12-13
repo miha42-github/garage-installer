@@ -26,7 +26,7 @@ This is the single most important input to this plan: **Garage's admin API provi
 | Revoke bucket permission from key | `garage bucket deny <bucket> --key <k> --read/--write/--owner` | `DenyBucketKey` |
 | Guided "create object-CRUD user for bucket" | — (composed from the above) | `CreateKey` + `AllowBucketKey` |
 
-The guided flow matches the original design in [`BUCKET_ADMIN.md`](BUCKET_ADMIN.md): create a key, grant it `--read --write` on a bucket, explicitly *not* `--owner`, show the secret once. That spec was written for the legacy CLI wizard and never fully wired into any TUI — Phase 2 is where it actually lands in a TUI.
+The guided flow matches the original design in [`BUCKET_ADMIN.md`](archive/BUCKET_ADMIN.md): create a key, grant it `--read --write` on a bucket, explicitly *not* `--owner`, show the secret once. That spec was written for the legacy CLI wizard and never fully wired into any TUI — Phase 2 is where it actually lands in a TUI.
 
 ### Non-goals for Phase 2
 

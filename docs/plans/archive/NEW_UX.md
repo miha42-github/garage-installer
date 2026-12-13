@@ -1,6 +1,6 @@
 # Garage Installer – Admin UX Redesign
 
-**[← Back to Main README](README.md)**
+**[← Back to Main README](../../../README.md)**
 
 This document captures the UX problems observed in the Bucket & Key Admin mode and defines a phased plan to address them.
 

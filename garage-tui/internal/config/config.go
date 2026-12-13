@@ -1,7 +1,7 @@
 // Package config loads cluster config files: the legacy one written by the
 // Deno wizard (src/wizard/services/configLoader.ts), and the per-cluster
 // files garage-tui's installer writes under ~/.garage-installer/clusters/
-// (PHASE_3_GARAGE_INSTALLER.md §6.2). The legacy file is read-only to this
+// (docs/plans/PHASE_3_GARAGE_INSTALLER.md §6.2). The legacy file is read-only to this
 // package: see save.go.
 package config
 

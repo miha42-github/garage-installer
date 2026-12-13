@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// Per-cluster files (PHASE_3_GARAGE_INSTALLER.md §6.2). The legacy
+// Per-cluster files (docs/plans/PHASE_3_GARAGE_INSTALLER.md §6.2). The legacy
 // ~/.garage-installer/config.json holds a live cluster's only copy of its
 // rpc_secret/admin_token on this machine, so the write path below is
 // built so that no caller can reach it: every write goes through

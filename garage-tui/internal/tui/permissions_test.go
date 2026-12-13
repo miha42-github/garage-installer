@@ -34,7 +34,7 @@ func TestGuidedBucketUser_FullFlow_Success(t *testing.T) {
 		t.Errorf("CreateKey payload = %s, want %s", got, want)
 	}
 	// AllowBucketKey called with read+write, explicitly NOT owner —
-	// BUCKET_ADMIN.md's core requirement for this flow.
+	// docs/plans/archive/BUCKET_ADMIN.md's core requirement for this flow.
 	got := string(runner.receivedPayloads["AllowBucketKey"])
 	want := `{"bucketId":"bucket-abc","accessKeyId":"GKguided123","permissions":{"read":true,"write":true,"owner":false}}`
 	if got != want {

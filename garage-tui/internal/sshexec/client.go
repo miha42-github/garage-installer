@@ -1,6 +1,6 @@
 // Package sshexec runs commands on a Garage node over SSH. It exists to run
 // exactly one shape of command reliably: `docker exec garage /garage
-// json-api <Verb>`. See PHASE_1_GARAGE_INSTALLER.md §1 for why json-api was
+// json-api <Verb>`. See docs/plans/PHASE_1_GARAGE_INSTALLER.md §1 for why json-api was
 // chosen over parsing CLI text tables or calling the admin HTTP API.
 package sshexec
 
@@ -22,7 +22,7 @@ import (
 )
 
 // DefaultTimeout bounds a single command's round trip so one wedged node
-// can never hang a poll cycle (PHASE_1_GARAGE_INSTALLER.md §5).
+// can never hang a poll cycle (docs/plans/PHASE_1_GARAGE_INSTALLER.md §5).
 const DefaultTimeout = 5 * time.Second
 
 // sshKeyFilenames mirrors src/wizard/services/sshDefaults.ts's
@@ -31,7 +31,7 @@ var sshKeyFilenames = []string{"id_ed25519", "id_rsa", "id_ecdsa"}
 
 // Client holds one reused SSH connection to a single host. Callers should
 // keep one Client per node alive for the lifetime of the program rather
-// than reconnecting per command (PHASE_1_GARAGE_INSTALLER.md §5: "keep it
+// than reconnecting per command (docs/plans/PHASE_1_GARAGE_INSTALLER.md §5: "keep it
 // warm").
 type Client struct {
 	Host string // the alias/host as given to NewClient (e.g. config.json's node.host)
@@ -39,7 +39,7 @@ type Client struct {
 	User string
 
 	// DockerBin/DockerHost select which docker CLI and daemon remote
-	// commands use (PHASE_3_GARAGE_INSTALLER.md §6.2). Empty means
+	// commands use (docs/plans/PHASE_3_GARAGE_INSTALLER.md §6.2). Empty means
 	// `docker` on the remote PATH and its default socket — exactly the
 	// Phase 1/2 behavior for the existing legacy-node-1/legacy-node-2 cluster.
 	DockerBin  string
@@ -248,7 +248,7 @@ func buildAuthMethods(identityFiles []string) ([]ssh.AuthMethod, error) {
 
 // JSONAPI runs `docker exec garage /garage json-api <verb>` with no
 // payload and returns its raw stdout. A hard timeout bounds the call so a
-// dead node can't hang the caller (PHASE_1_GARAGE_INSTALLER.md §5).
+// dead node can't hang the caller (docs/plans/PHASE_1_GARAGE_INSTALLER.md §5).
 func (c *Client) JSONAPI(ctx context.Context, verb string) ([]byte, error) {
 	return c.Run(ctx, c.DockerCommand("exec garage /garage json-api "+verb))
 }
@@ -281,7 +281,7 @@ func shellQuoteSingle(s string) string {
 // Run executes command on the remote host and returns combined stdout.
 // Stderr is discarded on success (garage's CLI logs connection-handshake
 // noise to stderr even on success — see the real captures in
-// PHASE_1_GARAGE_INSTALLER.md §1) but included in the error on failure.
+// docs/plans/PHASE_1_GARAGE_INSTALLER.md §1) but included in the error on failure.
 func (c *Client) Run(ctx context.Context, command string) ([]byte, error) {
 	return c.run(ctx, command, nil)
 }
@@ -370,7 +370,7 @@ func (c *Client) Close() error {
 
 // Reconnect closes any existing connection and dials fresh, keeping the
 // same host/port/user. Used when a poll cycle detects a connection-level
-// failure (PHASE_1_GARAGE_INSTALLER.md §5: "attempt one reconnect on the
+// failure (docs/plans/PHASE_1_GARAGE_INSTALLER.md §5: "attempt one reconnect on the
 // next poll tick").
 func (c *Client) Reconnect() error {
 	if c.client != nil {

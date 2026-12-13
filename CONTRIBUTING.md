@@ -156,8 +156,8 @@ garage-installer/
 ├── README.md                 # Main documentation
 ├── CONTRIBUTING.md           # This file
 ├── CHANGELOG.md             # Version history
-├── FUTURES.md               # Roadmap
-├── DOC_UPDATES.md          # Documentation plan
+├── docs/plans/ROADMAP.md               # Roadmap
+├── docs/plans/archive/DOC_UPDATES.md          # Documentation plan
 │
 ├── src/
 │   ├── wizard.ts            # Main orchestration (2200+ lines)
@@ -346,7 +346,7 @@ import { SSHConnection } from "./ssh/connection.ts";
 
 ### Current State
 
-⚠️ **Testing infrastructure is a work in progress.** See [FUTURES.md](FUTURES.md) for planned testing improvements.
+⚠️ **Testing infrastructure is a work in progress.** See [docs/plans/ROADMAP.md](docs/plans/ROADMAP.md) for planned testing improvements.
 
 ### Manual Testing
 
