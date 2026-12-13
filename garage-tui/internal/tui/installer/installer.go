@@ -10,9 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 
@@ -22,7 +20,6 @@ import (
 	"garage-tui/internal/config"
 	"garage-tui/internal/garage"
 	"garage-tui/internal/install"
-	"garage-tui/internal/nodesetup"
 	"garage-tui/internal/sshexec"
 	"garage-tui/internal/tui/nav"
 	"garage-tui/internal/tui/style"
@@ -31,9 +28,9 @@ import (
 type phase int
 
 const (
-	phaseUser  phase = iota
-	phaseReady       // early readiness check of the node, right after the SSH login works
-	phaseType
+	phaseType  phase = iota // how many nodes
+	phaseNodes              // host, user and OS of each; the setup checklist
+	phaseReady              // SSH login and readiness check of each node
 	phaseSettings
 	phasePreflight
 	phaseConfirm
@@ -53,15 +50,14 @@ type Model struct {
 	busy   string // non-empty while a background command runs
 	cancel context.CancelFunc
 
-	// phaseUser
-	userFields []field
-	focus      int // 0 host, 1 user, 2 node OS
-	nodeOS     nodesetup.OS
-	note       string // one-line result of the last "save guide"
-	client     *sshexec.Client
-
-	// phaseType
-	typeChoice int
+	// phaseType, phaseNodes, phaseReady (nodes.go)
+	nodeCount int
+	nodes     []nodeState
+	cell      int             // focused cell of the node grid: row*3 + column
+	stepSel   int             // checklist step shown in full (0-based; -1 = the one that fixes a failed check)
+	note      string          // one-line result of the last "save checklist"
+	focus     int             // focused settings field
+	client    *sshexec.Client // the first node's connection, used from Settings on
 
 	// phaseSettings
 	settingsFields []field
@@ -86,27 +82,11 @@ type Model struct {
 }
 
 // New returns the wizard at its first screen.
-func New() Model {
-	// Most people install on the kind of machine they sit at; the node's
-	// real OS is detected once the SSH login works.
-	nodeOS := nodesetup.Ubuntu
-	if runtime.GOOS == "darwin" {
-		nodeOS = nodesetup.MacOS
-	}
-	return Model{
-		nodeOS: nodeOS,
-		userFields: []field{
-			{label: "SSH host", hint: "host name or ~/.ssh/config alias, e.g. linux-node"},
-			{label: "Service user", value: "garage", hint: "the unprivileged user from step 1 of the checklist"},
-		},
-	}
-}
+func New() Model { return Model{nodeCount: 1} }
 
-// userRows is the number of rows on the first screen: host, user, OS.
-const userRows = 3
-
-// Close releases the SSH connection.
+// Close releases the SSH connections.
 func (m Model) Close() {
+	m.closeNodes(0)
 	if m.client != nil {
 		_ = m.client.Close()
 	}
@@ -129,11 +109,13 @@ func latestVersionCmd() tea.Cmd {
 // --- messages ---
 
 type connectedMsg struct {
+	idx    int
 	client *sshexec.Client
 	err    error
 }
 
 type preflightMsg struct {
+	idx    int
 	facts  *install.Facts
 	checks []install.Check
 }
@@ -145,17 +127,18 @@ type stepDoneMsg struct {
 
 // --- commands ---
 
-func connectCmd(host, user string) tea.Cmd {
+func connectCmd(idx int, host, user string) tea.Cmd {
 	return func() tea.Msg {
 		c, err := sshexec.NewClient(host, 0, user)
-		return connectedMsg{client: c, err: err}
+		return connectedMsg{idx: idx, client: c, err: err}
 	}
 }
 
-func preflightCmd(ctx context.Context, c *sshexec.Client, s install.Settings, resuming bool) tea.Cmd {
+// preflightCmd runs the pre-install checks on node idx.
+func preflightCmd(ctx context.Context, idx int, c *sshexec.Client, s install.Settings, resuming bool) tea.Cmd {
 	return func() tea.Msg {
 		f, checks := install.Preflight(ctx, c, s, install.Options{Resuming: resuming})
-		return preflightMsg{facts: f, checks: checks}
+		return preflightMsg{idx: idx, facts: f, checks: checks}
 	}
 }
 
@@ -191,21 +174,30 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case connectedMsg:
-		m.busy = ""
-		if msg.err != nil {
-			m.err = msg.err.Error()
+		if msg.idx >= len(m.nodes) || m.phase != phaseReady {
+			if msg.client != nil {
+				_ = msg.client.Close()
+			}
 			return m, nil
 		}
-		m.client = msg.client
-		m.err = ""
-		return m.startReady()
+		n := &m.nodes[msg.idx]
+		if msg.err != nil {
+			n.status, n.err = nsFailed, msg.err.Error()
+			return m, nil
+		}
+		n.client, n.status = msg.client, nsChecking
+		return m, m.readinessCmd(msg.idx)
 
 	case preflightMsg:
+		if m.phase == phaseReady {
+			if msg.idx < len(m.nodes) {
+				n := &m.nodes[msg.idx]
+				n.facts, n.checks, n.status = msg.facts, readinessChecks(msg.checks), nsDone
+			}
+			return m, nil
+		}
 		m.busy = ""
 		m.facts, m.checks = msg.facts, msg.checks
-		if m.phase == phaseReady {
-			m.checks = readinessChecks(msg.checks)
-		}
 		return m, nil
 
 	case stepDoneMsg:
@@ -257,7 +249,7 @@ func (m Model) Finished() bool { return m.finished }
 
 // Started reports whether this wizard has moved past its first screen,
 // so the shell knows to keep it rather than start a fresh one.
-func (m Model) Started() bool { return m.phase != phaseUser || m.client != nil }
+func (m Model) Started() bool { return m.phase != phaseType || m.client != nil }
 
 func isEnter(k tea.KeyPressMsg) bool { return k.Code == tea.KeyEnter || k.Code == tea.KeyReturn }
 func isEsc(k tea.KeyPressMsg) bool   { return k.Code == tea.KeyEscape || k.Code == tea.KeyEsc }
@@ -289,75 +281,14 @@ func moveFocus(focus, n int, k tea.KeyPressMsg) (int, bool) {
 
 func (m Model) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch m.phase {
-	case phaseUser:
-		if k.String() == "ctrl+s" {
-			return m.saveGuide(), nil
-		}
-		m.note = ""
-		if f, ok := moveFocus(m.focus, userRows, k); ok {
-			m.focus = f
-			return m, nil
-		}
-		if isEsc(k) {
-			return m, back
-		}
-		if isEnter(k) {
-			host := strings.TrimSpace(m.userFields[0].value)
-			user := strings.TrimSpace(m.userFields[1].value)
-			if host == "" || user == "" {
-				m.err = "enter both the SSH host and the service user"
-				return m, nil
-			}
-			m.err, m.busy = "", "Connecting to "+user+"@"+host+" …"
-			return m, connectCmd(host, user)
-		}
-		if m.focus == 2 {
-			switch k.String() {
-			case "left", "right", "space", " ", "o":
-				m.nodeOS = m.nodeOS.Other()
-			}
-			return m, nil
-		}
-		editField(&m.userFields[m.focus], k)
-		return m, nil
+	case phaseType:
+		return m.handleTypeKey(k)
+
+	case phaseNodes:
+		return m.handleNodesKey(k)
 
 	case phaseReady:
-		switch {
-		case k.String() == "ctrl+s":
-			return m.saveGuide(), nil
-		case isEsc(k):
-			m.phase, m.err = phaseUser, ""
-		case k.String() == "r":
-			m.checks, m.err = nil, ""
-			m.busy = "Re-running the checks …"
-			return m, m.readinessCmd()
-		case isEnter(k):
-			if len(m.checks) == 0 {
-				return m, nil
-			}
-			if install.Blocking(m.checks) {
-				m.err = "finish the failed steps first, then press r to check again"
-				return m, nil
-			}
-			m.err, m.note, m.phase = "", "", phaseType
-		}
-		return m, nil
-
-	case phaseType:
-		switch {
-		case isEsc(k):
-			m.phase = phaseReady
-		case k.String() == "1" || isEnter(k):
-			m.typeChoice = 1
-			m.phase = phaseSettings
-			if m.settingsFields == nil {
-				m.settingsFields = defaultSettings(m.userFields[0].value, m.latest, m.latestErr)
-			}
-			m.focus = 0
-		case k.String() == "2" || k.String() == "3":
-			m.err = "2- and 3-node installs come in Stages C and D"
-		}
-		return m, nil
+		return m.handleReadyKey(k)
 
 	case phaseSettings:
 		if f, ok := moveFocus(m.focus, len(m.settingsFields), k); ok {
@@ -365,7 +296,7 @@ func (m Model) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if isEsc(k) {
-			m.phase, m.err = phaseType, ""
+			m.phase, m.err = phaseReady, ""
 			return m, nil
 		}
 		if isEnter(k) {
@@ -382,7 +313,7 @@ func (m Model) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.busy = "Running pre-install checks on " + s.Host + " …"
 			ctx, cancel := context.WithCancel(context.Background())
 			m.cancel = cancel
-			return m, preflightCmd(ctx, m.client, s, resume != nil)
+			return m, preflightCmd(ctx, 0, m.client, s, resume != nil)
 		}
 		editField(&m.settingsFields[m.focus], k)
 		return m, nil
@@ -397,7 +328,7 @@ func (m Model) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				s = m.resume.Settings
 			}
 			m.busy = "Re-running pre-install checks …"
-			return m, preflightCmd(context.Background(), m.client, s, m.resume != nil)
+			return m, preflightCmd(context.Background(), 0, m.client, s, m.resume != nil)
 		case isEnter(k):
 			if install.Blocking(m.checks) {
 				m.err = "fix the failed checks first (r to re-run)"
@@ -465,8 +396,8 @@ func (m Model) settings() install.Settings {
 	gb, _ := strconv.Atoi(strings.TrimSpace(m.settingsFields[2].value))
 	return install.Settings{
 		ClusterName:   strings.TrimSpace(m.settingsFields[0].value),
-		Host:          strings.TrimSpace(m.userFields[0].value),
-		SSHUser:       strings.TrimSpace(m.userFields[1].value),
+		Host:          m.host0(),
+		SSHUser:       m.user0(),
 		Workdir:       strings.TrimSpace(m.settingsFields[1].value),
 		CapacityGB:    gb,
 		GarageVersion: strings.TrimSpace(m.settingsFields[3].value),
@@ -570,12 +501,12 @@ func (m Model) View() tea.View {
 func (m Model) Body(width int) string {
 	var body string
 	switch m.phase {
-	case phaseUser:
-		body = m.viewUser()
-	case phaseReady:
-		body = m.viewReady()
 	case phaseType:
 		body = m.viewType()
+	case phaseNodes:
+		body = m.viewNodes(width)
+	case phaseReady:
+		body = m.viewReady(width)
 	case phaseSettings:
 		body = renderFields("Settings", m.settingsFields, m.focus)
 	case phasePreflight:
@@ -604,14 +535,14 @@ func (m Model) Hint() string { return m.footerHint() }
 
 func (m Model) footerHint() string {
 	switch m.phase {
-	case phaseUser:
-		return "[tab/↑↓] field  [←→] node OS  [ctrl+s] save the checklist  [enter] connect  [esc] back"
+	case phaseType:
+		return "[1] [2] [3] nodes  [↑↓] choose  [enter] next  [esc] menu"
+	case phaseNodes:
+		return "[tab/↑↓] cell  [←→] OS  [pgup/pgdn] step  [ctrl+s] save all steps  [enter] connect  [esc] back"
 	case phaseReady:
-		return "[enter] continue  [r] check again  [ctrl+s] save the checklist  [esc] back"
+		return "[enter] continue  [r] check again  [pgup/pgdn] step  [ctrl+s] save steps  [esc] back"
 	case phaseSettings:
 		return "[tab/↑↓] field  [enter] next  [esc] back"
-	case phaseType:
-		return "[1] single node  [enter] next  [esc] back"
 	case phasePreflight:
 		return "[enter] continue  [r] re-run checks  [esc] back"
 	case phaseConfirm:
@@ -624,164 +555,6 @@ func (m Model) footerHint() string {
 	default:
 		return "[enter] back to the menu"
 	}
-}
-
-// setupParams are the values the checklist is filled in with.
-func (m Model) setupParams() nodesetup.Params {
-	return nodesetup.Params{
-		OS:      m.nodeOS,
-		Host:    strings.TrimSpace(m.userFields[0].value),
-		User:    strings.TrimSpace(m.userFields[1].value),
-		KeyPath: nodesetup.FindPublicKey(),
-	}
-}
-
-func (m Model) viewUser() string {
-	var b strings.Builder
-	b.WriteString(style.Title.Render("1 · Node and service user") + "\n\n")
-	b.WriteString(renderUserFields(m))
-	steps := nodesetup.Steps(m.setupParams())
-	b.WriteString("\n" + style.Title.Render("Preparing a "+m.nodeOS.Label()+" node, one time, by an admin:") + "\n")
-	for _, s := range steps {
-		opt := ""
-		if s.Optional {
-			opt = style.Dim.Render("  (optional)")
-		}
-		b.WriteString(fmt.Sprintf("  %d. %s%s\n", s.N, s.Title, opt))
-	}
-	b.WriteString("\n" + style.Dim.Render("[ctrl+s] saves the full commands, with this host, user and your workstation's key filled in,\nto ~/.garage-installer/. garage-tui never runs them and never uses sudo.\nAlready done? Press enter: the next screen checks the node."))
-	return b.String()
-}
-
-func renderUserFields(m Model) string {
-	var b strings.Builder
-	for i, f := range m.userFields {
-		cursor, val := "  ", f.value
-		if i == m.focus {
-			cursor, val = "▸ ", val+"_"
-		}
-		label := fmt.Sprintf("%-16s", f.label)
-		if i == m.focus {
-			b.WriteString(style.Title.Render(cursor+label) + " " + val + "\n")
-		} else {
-			b.WriteString(cursor + label + " " + val + "\n")
-		}
-		b.WriteString(style.Dim.Render("                   "+f.hint) + "\n")
-	}
-	cursor, label := "  ", fmt.Sprintf("%-16s", "Node OS")
-	val := m.nodeOS.Label()
-	if m.focus == 2 {
-		cursor, val = "▸ ", "◂ "+val+" ▸"
-		b.WriteString(style.Title.Render(cursor+label) + " " + val + "\n")
-	} else {
-		b.WriteString(cursor + label + " " + val + "\n")
-	}
-	b.WriteString(style.Dim.Render("                   which checklist to show; the node's real OS is detected after login") + "\n")
-	return b.String()
-}
-
-// saveGuide writes the filled-in checklist under ~/.garage-installer/ (no
-// secrets in it: the public key is named, not included).
-func (m Model) saveGuide() Model {
-	p := m.setupParams()
-	if p.Host == "" {
-		m.err = "enter the SSH host first, so the commands can use it"
-		return m
-	}
-	base, err := config.BaseDir()
-	if err != nil {
-		m.err = err.Error()
-		return m
-	}
-	name := nonName.ReplaceAllString(strings.ToLower(p.Host), "-")
-	path := filepath.Join(base, "node-setup-"+name+"-"+string(p.OS)+".md")
-	if err := os.MkdirAll(base, 0o700); err == nil {
-		err = os.WriteFile(path, []byte(nodesetup.Guide(p)), 0o644)
-	}
-	if err != nil {
-		m.err = "couldn't save the checklist: " + err.Error()
-		return m
-	}
-	m.err, m.note = "", "Saved "+path
-	return m
-}
-
-// readinessChecks keeps the pre-install checks that a setup step verifies.
-// The rest (ports, disk, image, an existing container) depend on settings
-// that aren't chosen yet and run later.
-func readinessChecks(all []install.Check) []install.Check {
-	ubuntu := nodesetup.Steps(nodesetup.Params{OS: nodesetup.Ubuntu})
-	mac := nodesetup.Steps(nodesetup.Params{OS: nodesetup.MacOS})
-	var out []install.Check
-	for _, c := range all {
-		if nodesetup.StepFor(ubuntu, c.Name) != 0 || nodesetup.StepFor(mac, c.Name) != 0 {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
-// startReady runs the readiness checks as soon as the SSH login works.
-func (m Model) startReady() (tea.Model, tea.Cmd) {
-	m.phase, m.checks, m.facts, m.note = phaseReady, nil, nil, ""
-	m.busy = "Checking the node …"
-	return m, m.readinessCmd()
-}
-
-func (m Model) readinessCmd() tea.Cmd {
-	version := m.latest
-	if version == "" {
-		version = install.FallbackGarageVersion
-	}
-	s := install.Settings{
-		Host: strings.TrimSpace(m.userFields[0].value), SSHUser: strings.TrimSpace(m.userFields[1].value),
-		Workdir: "~/garage", CapacityGB: 1, GarageVersion: version, Region: install.DefaultRegion,
-	}
-	return preflightCmd(context.Background(), m.client, s, false)
-}
-
-// viewReady shows each check and, for a failed one, the step of the
-// checklist that fixes it, in the node's real OS (not the one picked on the
-// first screen, which was only a guess).
-func (m Model) viewReady() string {
-	var b strings.Builder
-	b.WriteString(style.Title.Render("2 · Is the node ready?") + "\n\n")
-	nodeOS := m.nodeOS
-	if m.facts != nil && m.facts.Platform.OS == "darwin" {
-		nodeOS = nodesetup.MacOS
-	} else if m.facts != nil && m.facts.Platform.OS == "linux" {
-		nodeOS = nodesetup.Ubuntu
-	}
-	steps := nodesetup.Steps(nodesetup.Params{OS: nodeOS})
-	for _, c := range m.checks {
-		b.WriteString(fmt.Sprintf("%s  %-20s %s\n", statusStyle(c.Status).Render(fmt.Sprintf("%-4s", c.Status)), c.Name, c.Detail))
-		if c.Status == install.Fail || c.Status == install.Warn {
-			if n := nodesetup.StepFor(steps, c.Name); n > 0 {
-				b.WriteString(style.Dim.Render(fmt.Sprintf("      → step %d: %s", n, steps[n-1].Title)) + "\n")
-			}
-			if c.Fix != "" {
-				b.WriteString(style.Dim.Render("      → "+c.Fix) + "\n")
-			}
-		}
-	}
-	switch {
-	case len(m.checks) == 0:
-	case install.Blocking(m.checks):
-		b.WriteString("\n" + style.Dim.Render("Do the steps above (ctrl+s saves the checklist for "+nodeOS.Label()+" with your host and user filled in), then press r."))
-	default:
-		b.WriteString("\n" + style.OK.Render("The node is ready."))
-	}
-	return strings.TrimRight(b.String(), "\n")
-}
-
-func (m Model) viewType() string {
-	var b strings.Builder
-	b.WriteString(style.Title.Render("3 · Deployment type") + "\n\n")
-	b.WriteString(style.OK.Render("▸ [1] Single node") + "   one copy of the data. Reads and writes stop while the node is down;\n")
-	b.WriteString(style.Dim.Render("                       the data stays on its disk and is there when the node returns.") + "\n")
-	b.WriteString(style.Dim.Render("  [2] Two nodes     (Stage C) every object on both disks. With one node down, reads continue and writes stop.") + "\n")
-	b.WriteString(style.Dim.Render("  [3] Three nodes   (Stage D) with one node down, reads and writes both continue."))
-	return b.String()
 }
 
 func renderFields(title string, fields []field, focus int) string {

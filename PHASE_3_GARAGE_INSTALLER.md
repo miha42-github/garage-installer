@@ -9,7 +9,7 @@ This replaces what [`PHASE_1_GARAGE_INSTALLER.md`](PHASE_1_GARAGE_INSTALLER.md) 
 - The S3 validation runner becomes the post-install smoke test (§7, step 8).
 - Install moves into Go rather than staying wizard-only.
 
-**Status (2026-12-09):** Stages A and B (single node, Ubuntu and macOS) are done and released as v0.2.0. This revision plans **Stage C (two nodes on macOS)** and records the decisions that also change the single-node and three-node paths: availability wording (§13, D5–D6), S3 region chosen at install (D7), a headless uninstall (§7.1, D8), TLS for every node count (§14, D9) and Docker/Colima setup instructions for both platforms (§4.4). §15 lists, per decision, what changes for 1, 2 and 3 nodes. The rest of this document still describes the single-node work as it was planned; §12 has what was found building it. Every claim marked **[verify in M0]** is something I believe but have not yet confirmed for this setup. M0 exists to confirm them before any product code depends on them.
+**Status (2026-12-13):** Stages A and B (single node, Ubuntu and macOS) are done and released as v0.2.0. `mac-node-2` is prepared and both Macs reach each other on port 3901. **Next is growing the `mac-node-1` single node to two nodes** (Stage C, §10, §16.4). §15 lists what each decision changes for 1, 2 and 3 nodes. The rest of this document still describes the single-node work as it was planned; §12 has what was found building it. Every claim marked **[verify in M0]** is something I believe but have not yet confirmed for this setup.
 
 **Delivery order (decided).** The work is done in stages. Each stage is finished and reviewed before the next one starts (§10).
 
@@ -17,8 +17,9 @@ This replaces what [`PHASE_1_GARAGE_INSTALLER.md`](PHASE_1_GARAGE_INSTALLER.md) 
 |---|---|---|
 | **A** | **Single node on Ubuntu: `linux-node`** (system Docker, over Tailscale) | **Urgent, first** |
 | **B** | **Single node on macOS: `mac-node-1`** (Colima). Changes Stage A only where macOS forces it | **Urgent, second** |
-| **C** | **Two nodes: `mac-node-1` + `mac-node-2`** (macOS/Colima), plus a headless uninstall, install-time region and TLS | **Next** (§10) |
-| **D** | **Three nodes, by upgrading the existing legacy-node-1/legacy-node-2 cluster in place to Garage 2.6 and adding a third node.** First time garage-tui changes a running cluster (§16) | **Last**, after C |
+| **C** | **Two nodes on the mac pair:** grow the single node to two, prove both serve the data, tear down; then install two nodes fresh at v2.1.0 and upgrade them in place to 2.6 | **Next** (§10) |
+| **D** | **The legacy cluster:** upgrade legacy-node-1/legacy-node-2 in place to 2.6, then expand it to three nodes with legacy-node-3 | After C |
+| **E** | **TLS** (§14) | Optional, last |
 
 Anything marked *(Stage B)* or *(Stage C)* below is deliberately **not** built or tested during Stage A. Stage A builds only what linux-node needs. The code is laid out so macOS and multi-node can be added later without rework.
 
@@ -45,11 +46,11 @@ Existing 2-node clusters (legacy-node-1/legacy-node-2) are not touched by Stages
 ## 2. Non-goals for Phase 3
 
 - Installing, upgrading or configuring Docker or Colima. That is a prerequisite, and the installer only checks it.
-- Migrating an existing cluster to a different layout or platform. (Upgrading one in place and adding a node are **in scope** from Stage D: §16.)
+- Migrating an existing cluster to a different layout or platform. (Adding a node and upgrading in place are **in scope** from Stage C: §16.)
 - Removing nodes from a cluster, and moving data between clusters.
 - Clusters with nodes on mixed platforms (macOS and Ubuntu in the same cluster). Revisit after 3-node works on each platform.
 - Public DNS and `root_domain` (virtual-hosted-style S3 URLs). TLS is **not** a non-goal any more: see §14.
-- Editing a running cluster's config, **before Stage D**. Stages A–C only install and uninstall. From Stage D, changes to running clusters (upgrade, enable TLS, change settings, add a node) are in scope, under the safety rules in §16.
+- Editing a running cluster's config outside the lifecycle operations of §16. From Stage C, adding a node and changing version are in scope, under the safety rules in §16.1.
 - Windows targets.
 - Running `sudo`, or prompting for or storing any password. This is a project convention (`CLAUDE.md`), and it is why creating the user (§4) is a set of printed instructions.
 
@@ -98,17 +99,25 @@ What `linux-node` being on Tailscale means for the plan:
 - `garage-tui uninstall --silent` mirrors `install --silent` (§7.1). It is needed for scripted teardown and for testing, and Stage C's two-node uninstall builds on it.
 
 **D9 — Decided in principle, details open: TLS for 1-, 2- and 3-node clusters (§14).**
-- Garage itself doesn't terminate TLS for S3 or the admin API, so TLS means a proxy in front of it, installed by garage-tui. Planned as an install option, built after the two-node install works (milestone C5).
+- Garage itself doesn't terminate TLS for S3 or the admin API, so TLS means a proxy in front of it, installed by garage-tui. Planned as an install option, built after the two-node install works (milestone E1, optional and last).
 
 **D10 — Decided: Stage D works on the existing 2-node cluster, and running clusters are in scope (2026-12-09).**
-- Stage D is not a fresh 3-node install. It is: **upgrade the running legacy-node-1/legacy-node-2 cluster in place to Garage 2.6, then expand it from two nodes to three**. It comes last, after Stage C.
+- Stage D is not a fresh 3-node install. It is: **upgrade the running legacy-node-1/legacy-node-2 cluster in place to Garage 2.6, then expand it from two nodes to three** with legacy-node-3. It comes after Stage C, which rehearses both operations on the mac pair.
 - So garage-tui will change running clusters: upgrades, lifecycle operations (stop, start, restart, version change), enabling TLS and adding a node. §16 sets the rules and the operations. Everything built in Stages A–C should be written so it can be reused for them.
 - The running cluster holds real data and the keys in `config.json`. The safety rules in §16.1 apply from the first line of code, and every operation is rehearsed on the mac-node pair before it touches that cluster.
 
 **D11 — Decided: the first three-node install is a trial on non-standard ports, next to the running cluster (2026-12-09).**
 - Before touching the legacy cluster, Stage D does a **fresh three-node install on non-standard ports** on the same machines (the two legacy nodes plus the new third node). It proves basic install, uninstall, metrics and monitoring on three nodes without going near the running cluster's containers, ports or data.
-- That needs **configurable ports and a configurable container name** (§16.6). Today the ports (3900–3903) and the container name `garage` are fixed, and the pre-install check refuses to continue when a container called `garage` exists, which is exactly what the legacy hosts have. Both are added in Stage C (C0d), so the two-node install gets them too.
+- That needs **configurable ports and a configurable container name** (§16.6). Today the ports (3900–3903) and the container name `garage` are fixed, and the pre-install check refuses to continue when a container called `garage` exists, which is exactly what the legacy hosts have. Both are added in D3.
 - The trial is throwaway: it is uninstalled when done, and the legacy cluster is never part of it.
+
+**D12 — Decided: grow a running single node to two nodes (2026-12-13).**
+- Adding a node is a management operation on an installed cluster, not a new install. It is the first one garage-tui gets (§16.4), and it comes before the fresh two-node install.
+- Going from one copy of the data to two changes `replication_factor`, which Garage does not officially support on a live cluster (§16.4). The plan treats it as dangerous: backup first, full stop of the cluster, and a way back.
+
+**D13 — Decided: the legacy cluster's containers run as the service user `mediumroast` (2026-12-13).** This applies to legacy-node-1, legacy-node-2 and legacy-node-3. The mac pair stays on `garage`. The service user is already a setting, so nothing hard-codes `garage` beyond the default. **[verify in D0: which user runs the legacy containers and owns their files today. If it isn't `mediumroast`, changing it is its own step, with a backup.]**
+
+**D14 — Decided: starting Colima at boot is out of scope (2026-12-13).** It belongs to a separate open-source project, headless-macs. garage-tui still warns that nothing starts Colima at boot, and does not print or perform the setup.
 
 ---
 
@@ -190,7 +199,7 @@ garage-tui doesn't install Docker or Colima (§2), but it shows these steps, one
 | 2. Let the service user use it | `sudo usermod -aG docker garage` (§4.1). Log in again for it to apply | Nothing to add to a group. The service user runs **its own** Colima (step 3), so it never shares the admin's VM or Docker Desktop |
 | 3. Start it as the service user | Docker runs as a system service: `sudo systemctl enable --now docker` | Run once as `garage`, with Homebrew on the PATH: `PATH=/opt/homebrew/bin:/usr/local/bin:$PATH colima start --cpu 2 --memory 2 --disk 20`. The `docker` CLI must be on that PATH, from Homebrew or Docker Desktop's `/usr/local/bin/docker` |
 | 4. Compose | The plugin (`docker compose`) comes with `docker-compose-v2` | The standalone `docker-compose` from Homebrew. garage-tui finds it by absolute path (§12, B1). To get the plugin form as well, link it into `~/.docker/cli-plugins/` as `garage` |
-| 5. Come back after a reboot | Automatic: Docker is a system service, and the container has `restart: unless-stopped` | Not automatic. Colima has to be started at boot as `garage`: a **LaunchDaemon** with `UserName` set to `garage`, running `colima start --foreground` with `HOME` and `PATH` set. A LaunchAgent isn't enough, because it only runs after a desktop login. **[verify in C0c: the daemon starts the VM at boot with nobody logged in]** |
+| 5. Come back after a reboot | Automatic: Docker is a system service, and the container has `restart: unless-stopped` | Not automatic: Garage stays down until `colima start` runs as `garage`. Setting up start at boot is **out of scope** (D14, headless-macs). The pre-install check warns |
 | 6. Check | `docker info` as `garage` | `colima status` and `docker context show` (should say `colima`) as `garage`, over SSH |
 | 7. Firewall, for two or more nodes | `sudo ufw allow from <lan-cidr> to any port 3900:3903 proto tcp`, or the `tailscale0` form (§4.1) | Published ports already reach the LAN (§12, B0), and the macOS firewall didn't block them there. The Mac's firewall setting may differ, so the RPC check (§8) is what confirms it |
 
@@ -206,17 +215,19 @@ What the Install screen does today falls short, and it matters most on macOS:
 - The deployment-type screen still says "Development only: a failed disk loses data" (D5 replaces that).
 
 **Design to build in C0e** (to be confirmed with you before coding):
-1. **Pick the node's OS first** (Ubuntu or macOS, one key), then show **one numbered checklist for that OS**, in the order of §4.1/§4.2/§4.4: user, key, Docker or Colima, compose, boot, firewall.
+1. **Pick the deployment type first** (§5), then enter each node with its OS (Ubuntu or macOS, one key). Show **one numbered checklist for the focused node's OS**, with its commands on screen, one step at a time, in the order of §4.1/§4.2/§4.4: user, key, Docker or Colima, compose, firewall (and boot on Ubuntu).
 2. **Fill everything in.** The host and service user you entered appear in the commands. The tool finds the workstation's public key (`~/.ssh/*.pub`, preferring ed25519) and shows the real `scp`/`ssh -t` commands for it, so nothing is left to translate.
 3. **Run the checks as soon as the host and user are entered,** before the settings screens. Each checklist item turns pass or fail as the §6.1 checks run, and the first failure shows the exact fix for that OS. The checks that exist already (user, no admin rights, Docker CLI and socket, compose, Colima mounts, boot) are reused, not rewritten.
 4. **Copy-ready output.** `ctrl+s` saves the filled-in checklist as a text guide, `~/.garage-installer/node-setup-<host>-<os>.md`, for the admin to read and follow. It is a guide, not a script, because the steps run in different places (the workstation, the node as an admin, the node as the service user). garage-tui never runs it and never uses sudo. The same text is available without the TUI: `garage-tui node-setup --os macos --host <host> [--user garage]`.
-5. **macOS specifics get their own lines,** each with the reason: Remote Login limited to a group; a non-interactive SSH session lacks Homebrew's PATH; Colima is per user, so the service user needs its own; the `docker` CLI is required for `colima start`; Colima doesn't restart after a reboot without a LaunchDaemon.
+5. **macOS specifics get their own lines** (start at boot excepted, D14), each with the reason: Remote Login limited to a group; a non-interactive SSH session lacks Homebrew's PATH; Colima is per user, so the service user needs its own; the `docker` CLI is required for `colima start`.
 6. **Two nodes** (Stage C): the checklist runs for each node, side by side, with the RPC reachability check between them.
 7. **The wording** of the deployment-type screen uses §13's text.
 
 ---
 
-## 5. Step 2 — Choose the deployment type
+## 5. Step 1 — Choose the deployment type (the first screen)
+
+**Decided 2026-12-09: the type comes first.** It sets how many nodes the next screen asks for, so it can't come after the first node is entered. The screen order is: **1** deployment type · **2** the nodes · **3** is each node ready · **4** cluster settings · **5** pre-install checks · **6** confirm · **7** install. §4 (preparing a node) and §6.1 (checks) happen per node, inside screens 2 and 3.
 
 | Type | `replication_factor` | Write / read quorum | With one node down | Data on disk | Text shown to the user |
 |---|---|---|---|---|---|
@@ -226,7 +237,7 @@ What the Install screen does today falls short, and it matters most on macOS:
 
 §13 explains how these follow from Garage's quorum rules, D6 covers the two settings that change them, and C2 is the live failure test that confirms them.
 
-`consistency_mode` stays at Garage's default (`consistent`) unless D6 changes it. The node count can't be changed after install (§2), so the screen says the choice is final for this install. The **first implementation slice covers only the 1-node path**; the 2- and 3-node options are shown but disabled until Stage C (2 nodes) and Stage D (3 nodes).
+`consistency_mode` stays at Garage's default (`consistent`) unless D6 changes it. A single node can be grown to two later (D12, §16.4), at the cost of a full stop. The **first implementation slice covers only the 1-node path**; the 2- and 3-node options are shown but disabled until Stage C (2 nodes) and Stage D (3 nodes).
 
 ---
 
@@ -342,9 +353,9 @@ services:
 
 Each step saves a checkpoint to `~/.garage-installer/state/<cluster>.install.json` (§6.2), so a failed or interrupted install can resume. Ctrl+C stops cleanly at the current step.
 
-1. **Choose the node.** Enter an SSH host or alias and the service user (default `garage`).
-2. **Verify the user** (§4.3).
-3. **Pre-install checks** (§6.1). All fails must be fixed before continuing; warnings are shown and acknowledged.
+1. **Choose the deployment type, then the node(s)** (§5, screens 1–2). One row per node: SSH host or alias, service user (default `garage`) and OS. The node-setup checklist (§4.4/§4.5) is shown here for the focused node.
+2. **Verify the user** (§4.3), for every node, on screen 3 after connecting to each over SSH.
+3. **Readiness, then pre-install checks** (§6.1). On screen 3 the checks that a setup step verifies run for every node, and each failure points at the step that fixes it. The checks that depend on settings (ports, disk, image) run later, on screen 5. All fails must be fixed before continuing; warnings are shown and acknowledged.
 4. **Settings:** workdir (default `~/garage`), capacity, ports, Garage version, **S3 region (default `us-east-1`, D7)**. Defaults are prefilled and shown together on one screen.
 5. **Write the config and start Garage:**
    - Generate `rpc_secret`, `admin_token` and `metrics_token` locally with `crypto/rand`.
@@ -387,11 +398,12 @@ garage-tui uninstall --silent --cluster NAME [--delete-data --confirm NAME]
 
 ---
 
-## 8. 2-node *(Stage C: mac-node-1 + mac-node-2)* and 3-node *(Stage D, not scheduled)*
+## 8. 2-node *(Stage C: mac-node-1 + mac-node-2)* and 3-node *(Stage D)*
 
 These reuse §7 with these differences:
+- **Where the second node is entered:** on screen 2, which has one row per node for the type chosen on screen 1 (§5). A new row starts with the first node's user and OS. Each node has its own checklist, readiness result and checkpoint. Two rows can't name the same host, until the non-standard-port trial (D11) allows it. Settings that belong to the cluster (name, region, Garage version, the durability settings, capacity per node) are asked once, on screen 4. Per-node settings (workdir, and ports once ports are configurable (§16.6)) are asked per node.
 - Steps 1–5 run once per node. Each node needs its own §4 user and §4.4 Docker/Colima setup, and passes the §6.1 checks.
-- `replication_factor` is 2 (Stage C) or 3 (Stage D). It is fixed for the life of the cluster (§2).
+- `replication_factor` is 2 (Stage C) or 3 (Stage D). It changes only through the add-a-node operation (§16.4).
 - `rpc_public_addr` is each machine's LAN address (`mac-node-1.lan` and `mac-node-2.lan` for Stage C).
 - All nodes share the same `rpc_secret`, and the same `s3_region` (D7). Both are generated or chosen once per cluster, not per node.
 - `bootstrap_peers` lists the other nodes, as the current template does.
@@ -455,36 +467,50 @@ Each stage ends with a review by you before the next stage starts, the same revi
 
 **Review point: end of Stage B.** After this, the single-node install is complete on both platforms.
 
-### Stage C: two nodes, `mac-node-1` + `mac-node-2`
+### Stage C: two nodes on the mac pair
+
+The order is fixed (2026-12-13): **grow to two → prove it → tear down → install the old version → upgrade in place.**
+
+**Already done or built**
+
+| # | Milestone | State |
+|---|---|---|
+| **C0a** | Headless uninstall (§7.1, D8), single node | Implemented 2026-12-09; live test still to run |
+| **C0b** | Region housekeeping (D7): backfill `s3Region` in an existing cluster file, after asking you (the file holds secrets) | Open. C1 needs the node's real region either way |
+| **C0e** | Install-instructions UX (§4.5): type first, one row per node, commands on screen | Built; needs your review and commit |
+| **C0c** | Set up `mac-node-2`; port 3901 reachable both ways | **Done 2026-12-13** |
+
+**To do, in order**
 
 | # | Milestone | Done when |
 |---|---|---|
-| **C0a** | **Headless uninstall** (§7.1, D8), single node first. **Implemented 2026-12-09; the live test on a node is still to run.** `uninstall --silent` with `--delete-data --confirm`. Tests for a refused confirmation, the legacy refusal and idempotence. | Live on `mac-node-1`: uninstall leaves a clean host, a rerun is a no-op, `config.json` unchanged. |
-| **C0b** | Region housekeeping (D7). Commit the `--region` work. Backfill `s3Region` in an existing cluster file, after asking you (the file holds secrets). | Existing clusters read as `garage` until backfilled; new installs record the region. |
-| **C0d** | **Configurable ports and container name** (D11, §16.6): `--ports`/`--port-offset` and `--container-name` (default `garage`), used by the compose file, `garage.toml`, every check, the smoke test, uninstall, monitoring and host stats. Defaults unchanged. | Install with an offset (for example +100) on `mac-node-1` beside a default-port install: both run, both show in garage-tui, uninstalling one leaves the other untouched. |
-| **C0e** | **Install-instructions UX** (§4.5). **Built 2026-12-09: needs your review, and the macOS checklist followed on `mac-node-2`.** OS-specific checklist with the host, user and key filled in, early checks with per-OS fixes, a saved setup script, `node-setup` without the TUI, D5 wording on the type screen. **Gate:** done and reviewed by you before C0c and C1. | Ubuntu and macOS checklists both work end to end on a fresh node. You follow the macOS one on `mac-node-2` using nothing but the screen. |
-| **C0c** | Set up `mac-node-2` as in B0, now using the §4.4 steps, and check that port 3901 is reachable both ways between the two Macs. Test the boot LaunchDaemon (§4.4 step 5) on one node. | Findings in §12; §4.4 corrected where reality differs. |
-| **C1** | **Two-node install** (§8): shared secret and region, peers, both nodes assigned in one layout change (one zone each), RPC reachability check, per-node S3 smoke test, `deploymentType: dual`, resume after a failure on node 2. The install screen takes two nodes. Includes the D6 fsync settings. | Healthy; smoke test passes through both nodes; `garage-tui -cluster <name>` shows both nodes with host stats, and BUCKETS and KEYS work. |
-| **C2** | **Failure test** (§13.4), run with your approval: stop one node, observe, start it again. | Reads continue and writes fail with one node down, as §13 says. Data intact afterwards. Results recorded in §12, and §5 and §13 corrected if Garage behaves differently. |
-| **C3** | Two-node uninstall through the TUI and `uninstall --silent` (§7.1). | Both nodes clean; cluster file archived once; a rerun is a no-op; an unreachable node is reported and the rerun finishes after it returns. |
-| **C4** | **Wording and docs** (D5): README, `garage-tui/README.md`, CLAUDE.md, the deployment-type screen and the install summary use §13's text. Removes the "lab use only" and "no fault tolerance" claims. | A grep for the old wording finds nothing. |
-| **C5** | **TLS** (§14), designed once and built for the node counts we have: single node first, then two nodes. | `aws s3 ls` over HTTPS with a trusted CA works against both; plain HTTP is closed or redirected, as decided. |
+| **C1** | **Grow `mac-node-1` from one node to two** (D12, §16.4): the "add node" management operation, with survey, backup, preview and typed confirmation, checkpoints and a way back. Includes the D6 fsync settings. | Two healthy nodes, `replication_factor = 2`, existing buckets, keys and objects intact. The S3 endpoint on `mac-node-1` and its keys are unchanged. |
+| **C2** | **Prove both nodes serve the data**, then the failure test (§13.4, with your approval) | Objects written before C1 read back through each node; an object written through either node reads through the other; reads continue and writes fail with one node down. Results in §12. |
+| **C3** | **Tear the two-node cluster down**, through the TUI and `uninstall --silent` (§7.1). This destroys the data on `mac-node-1`, so it is confirmed again at the time. | Both nodes clean; cluster file archived once; a rerun is a no-op; an unreachable node is reported and the rerun finishes after it returns. |
+| **C4** | **Fresh two-node install at the old version** (v2.1.0, what the legacy cluster runs) (§8) | Healthy at v2.1.0 with test buckets and objects; `garage-tui -cluster <name>` shows both nodes with host stats, and BUCKETS and KEYS work. |
+| **C5** | **Upgrade in place, 2.1.0 → 2.6** (§16.4): the "change version" operation, one node at a time, with backup and health gates | Both nodes on 2.6, objects and keys unchanged, write outage per node timed; a deliberately failed step resumes or rolls back. |
+| **C6** | **Wording and docs** (D5): README, `garage-tui/README.md`, CLAUDE.md, the type screen and install summary use §13's text | A grep for the old wording finds nothing. |
 
-**Review point: end of Stage C.** C4 doesn't need a second node and can go first.
+**Review point: end of Stage C.** C6 needs no second node and can go any time.
 
-### Stage D: upgrade the legacy cluster to 2.6, then add a third node (last)
+### Stage D: upgrade the legacy cluster to 2.6, then add a third node
 
-The target is the running legacy-node-1/legacy-node-2 cluster. The first step is the three-node trial on non-standard ports (D0a), which leaves the running cluster alone. Each later step is rehearsed on the mac-node pair first (§16.5), and none starts without your approval.
+The target is the running legacy-node-1/legacy-node-2 cluster, run as `mediumroast` (D13). The third node is legacy-node-3. Nothing here starts without your approval.
 
 | # | Milestone | Done when |
 |---|---|---|
-| **D0a** | **Three-node trial on non-standard ports** (D11): fresh install of a new cluster on the two legacy hosts plus the third node, using the C0d ports, container name and a separate workdir. Basic install, uninstall, metrics, monitoring, smoke test, and the failure test (§13.4) on this throwaway cluster. | Three nodes healthy beside the running legacy cluster; the legacy containers, ports and data are untouched (verified before and after); uninstall removes only the trial. |
-| **D0** | **Read-only survey** of the legacy cluster: Garage version, layout and zones, `replication_factor`, data and metadata sizes, how the Deno wizard laid out compose and `garage.toml`, volumes, free disk, whether any backup exists. Nothing is written. | Findings in §12. The open questions in §16.4 each have an answer, or a decision for you. |
-| **D1** | **Lifecycle foundation** (§16.2): backup (metadata snapshot plus config files), preview-then-confirm, one-node-at-a-time with a health gate, resumable checkpoints, a rollback path. Built and tested on the mac-node pair. | Version change (e.g. v2.1.0 → 2.6) and restart of a two-node mac cluster work with the backup and health gates; a deliberately failed step rolls back or resumes. |
-| **D2** | **Adopt the legacy cluster** (§16.3): a new cluster file for it, `config.json` untouched and backed up, compose style preserved. | `garage-tui -cluster <name>` shows the same cluster as the no-flag default. `config.json` SHA-256 unchanged. |
-| **D3** | **Upgrade legacy-node-1/legacy-node-2 to 2.6** in place, one node at a time. | Both nodes on 2.6, healthy, objects readable and writable, keys unchanged. Write downtime per node recorded (§16.4). |
-| **D4** | **Add the third node** (§16.4): new node installed as in Stage C, joined to the running cluster and added to the layout, with data rebalanced. | Three nodes healthy; resync finished; the replication-factor decision (§16.4) carried out. |
-| **D5** | Three-node failure test (§13.4) and the D6 `consistency_mode` choice. | Results in §12; §5 and §13 corrected if needed. |
+| **D0** | **Read-only survey**: Garage version, layout and zones, `replication_factor`, data and metadata sizes, the wizard's compose and `garage.toml` layout, the user running the containers, free disk, any existing backup | Findings in §12; the §16.4 questions each have an answer or a decision for you. |
+| **D1** | **Adopt the legacy cluster** (§16.3): a new cluster file, `config.json` untouched and backed up | `garage-tui -cluster <name>` shows the same cluster as the no-flag default; `config.json` SHA-256 unchanged. |
+| **D2** | **Upgrade legacy-node-1/legacy-node-2 to 2.6** in place, using C5's operation | Both on 2.6, healthy, objects readable and writable, keys unchanged. |
+| **D3** | **Prepare the third node:** `mediumroast` and Docker on legacy-node-3; configurable ports and container name (D11, §16.6); a throwaway three-node trial on non-standard ports beside the running cluster | Trial healthy; install, uninstall, monitoring and the failure test work; the legacy containers, ports and data are untouched, checked before and after. |
+| **D4** | **Extend to three nodes** (§16.4): join legacy-node-3 to the running cluster | Three healthy nodes; resync finished; the replication-factor decision (§16.4) carried out. |
+| **D5** | Three-node failure test (§13.4) and the D6 `consistency_mode` choice | Results in §12; §5 and §13 corrected if needed. |
+
+### Stage E: TLS (optional, last)
+
+| # | Milestone | Done when |
+|---|---|---|
+| **E1** | **TLS** (§14) for 1, 2 and 3 nodes | `aws s3 ls` over HTTPS with a trusted CA works; plain HTTP is closed or redirected, as decided. |
 
 What this stage changes in the code already written is in §15.
 
@@ -495,9 +521,10 @@ What this stage changes in the code already written is in §15.
 - **A non-interactive SSH session's PATH and socket on macOS** (§6.1 checks 2–3) are the most likely first-run failure. Detecting and recording `dockerBin`/`dockerHost` is meant to handle it, but B0 needs to confirm it against a real Colima user.
 - **File ownership through Colima's mounts** (§6.3) is the least certain part of keeping Garage non-root on macOS.
 - **Colima's port forwarding to the LAN** may only listen on localhost. That affects only multi-node macOS, but it's worth learning in B0 rather than at Stage C.
-- **Coming back after a reboot depends on your Docker/Colima setup**, which the tool deliberately doesn't manage. It warns (check 11) and offers a reboot test (step 9), but can't fix this itself.
+- **Coming back after a reboot depends on your Docker/Colima setup**, which the tool deliberately doesn't manage (D14). Until something starts Colima at boot, rebooting both Macs takes the whole cluster down (seen 2026-12-12).
+- **Growing one node to two is unsupported by Garage** (§16.4): a mistake can lose the layout, and the data is then unreachable until restored. Backup first, never delete `cluster_layout` (move it aside), and keep the way back tested.
 - **The Deno wizard and garage-tui overlap** while both can install. That ends once the 2-node path (Stage C) is done and you decide whether to retire the Deno install flow.
-- **The trial shares hosts, disks and CPU with the running legacy cluster** (D0a). It must use its own container name, workdir, compose project and ports, check free disk first, and never run a command that matches the legacy container (`name=^garage$` filters, `docker compose` in the wrong directory). Compose project names are set explicitly so the two can't collide.
+- **The trial shares hosts, disks and CPU with the running legacy cluster** (D3). It must use its own container name, workdir, compose project and ports, check free disk first, and never run a command that matches the legacy container (`name=^garage$` filters, `docker compose` in the wrong directory). Compose project names are set explicitly so the two can't collide.
 - **Stage D changes a running cluster with real data.** A bad upgrade or layout change can lose availability or data. §16.1's rules (verified backup, one node at a time, health gates, a rollback path, rehearsal on the mac pair first) are the mitigation, and none of them is optional.
 - **A two-node cluster can't write while either node restarts.** A rolling upgrade therefore means a short write outage per node (§16.4). It must be announced and timed, not discovered.
 - **The wizard's cluster isn't laid out like garage-tui's** (host networking, its own compose and paths). The tool has to work with that layout and not rewrite it (§16.3).
@@ -635,7 +662,7 @@ Text for the README, the deployment-type screen and the install summary: *"This 
 - `consistency_mode = "degraded"` for three nodes is the only way to read with a single node up (D6). Every node must share it.
 - Both go in `garage.toml` at install time. Changing them later means editing every node's file and restarting every node, so they are install-time choices, like the region.
 
-### 13.4 Failure test (C2, and Stage D)
+### 13.4 Failure test (C2, and D5)
 
 Run only with your approval, because it stops a node. For each node count, on a scratch bucket: stop one node, try a read and a write, start it again, confirm the object written before is intact and that nothing was lost, and confirm the cluster heals (the resync queue drains). Stage D adds the two-nodes-down case. Record what happened in §12. If Garage differs from §13.1, correct §5, §13 and the user-facing text.
 
@@ -643,12 +670,12 @@ Run only with your approval, because it stops a node. For each node count, on a 
 
 ## 14. TLS for 1-, 2- and 3-node clusters (D9)
 
-**What Garage does and doesn't do.** Garage's RPC traffic between nodes is already authenticated and encrypted with the cluster's `rpc_secret`. Its S3 API (3900), web (3902) and admin API (3903) are plain HTTP, and Garage doesn't terminate TLS itself, so HTTPS for clients and for the admin API means a TLS proxy in front. **[verify in C5: Garage's reverse-proxy documentation for the version installed]**
+**What Garage does and doesn't do.** Garage's RPC traffic between nodes is already authenticated and encrypted with the cluster's `rpc_secret`. Its S3 API (3900), web (3902) and admin API (3903) are plain HTTP, and Garage doesn't terminate TLS itself, so HTTPS for clients and for the admin API means a TLS proxy in front. **[verify in E1: Garage's reverse-proxy documentation for the version installed]**
 
-**Proposed design (to be confirmed in C5).**
+**Proposed design (to be confirmed in E1).**
 - A TLS proxy container (Caddy is the leading candidate: small, one config file) runs beside Garage in the same compose project on each node. It listens on 443 for S3 and, optionally, on another port for the admin API, and forwards to Garage on the compose network.
 - **Certificates.** The nodes are on a `.lan` or tailnet, so a public CA can't issue for them. garage-tui creates a small local CA for the cluster, issues each node's certificate from it, and shows you how to trust the CA on client machines. Certificates are stored with the secrets (mode 0600) and never logged. A certificate and key you supply (for example from an internal CA or Tailscale) is the alternative.
-- **Plain ports.** S3 on 3900 stays for internal use and for the install's own smoke test. Whether it is also closed to the LAN once TLS is on is a C5 decision.
+- **Plain ports.** S3 on 3900 stays for internal use and for the install's own smoke test. Whether it is also closed to the LAN once TLS is on is an E1 decision.
 - **Clients.** The S3 endpoint becomes `https://<node>:443`. Clients need the CA (`--ca-bundle` for the AWS CLI). The install summary prints the endpoint and where the CA file is.
 - **garage-tui's own connections** keep using SSH tunnels to the admin API, so monitoring and Manage don't depend on TLS.
 
@@ -656,7 +683,7 @@ Run only with your approval, because it stops a node. For each node count, on a 
 - **1 node:** one proxy, one certificate.
 - **2 and 3 nodes:** one proxy and one certificate per node, all signed by the one cluster CA. Clients can use any node. Spreading clients across nodes (DNS round-robin or a load balancer) is out of scope here.
 
-**Open questions for C5:** local CA versus a supplied certificate as the default; whether plain 3900 stays open to the LAN; and how an existing cluster gets TLS added. That is a lifecycle operation (§16.2), so it waits for the D1 foundation.
+**Open questions for E1:** local CA versus a supplied certificate as the default; whether plain 3900 stays open to the LAN; and how an existing cluster gets TLS added. That is a lifecycle operation (§16.2), so it waits for the lifecycle foundation from C1/C5.
 
 ---
 
@@ -666,21 +693,21 @@ One list of what each decision touches beyond the two-node work. "Done" means in
 
 | Decision | Single node (Stages A/B) | Two nodes (Stage C) | Three nodes (Stage D) |
 |---|---|---|---|
-| **D5 wording** | **Changes.** README, `garage-tui/README.md`, CLAUDE.md, the install summary and the deployment-type screen swap "lab only / no fault tolerance" for §13's text (C4) | New text for two nodes | New text for three nodes |
+| **D5 wording** | **Changes.** README, `garage-tui/README.md`, CLAUDE.md, the install summary and the deployment-type screen swap "lab only / no fault tolerance" for §13's text (C6) | New text for two nodes | New text for three nodes |
 | **D6 fsync** | **Changes.** The `garage.toml` template gains `metadata_fsync` and `data_fsync`. Existing single-node clusters keep their file until someone edits it | Same template | Same template |
 | **D6 consistency mode** | No effect (quorums are 1/1) | No effect on the default quorums | **Adds** an install choice: `consistent` or `degraded` |
 | **D7 region** | **Done** for new installs (`--region`, TUI field, `s3Region` in the cluster file). Older cluster files read as `garage`; backfilling needs your approval | Shared by both nodes | Shared by all three |
 | **D8 headless uninstall** | **New** (`uninstall --silent`, C0a). The TUI's Uninstall screen is unchanged and uses the same code | Same command, loops over both nodes (§7.1) | Same, three nodes |
-| **D9 TLS** | **Adds** an install option and a proxy in the compose file. TLS on an *already installed* single node is an "enable TLS" lifecycle operation (§16.2), built on the D1 foundation. Until then, only new installs get TLS | One proxy per node, one CA | Same. The legacy cluster gets TLS through the same lifecycle operation |
+| **D9 TLS** | **Adds** an install option and a proxy in the compose file. TLS on an *already installed* single node is an "enable TLS" lifecycle operation (§16.2), built on the C1/C5 foundation. Until then, only new installs get TLS | One proxy per node, one CA | Same. The legacy cluster gets TLS through the same lifecycle operation |
 | **§4.4 setup text** | **Changes.** The Install screen's node-preparation help gets the Ubuntu and macOS columns | Shown once per node | Same |
-| **Ports and container name (D11)** | **Changes.** Fixed 3900–3903 and `garage` become settings, saved in the cluster file (which already records ports). Defaults stay, so existing clusters are unaffected | Needed so two clusters, or a cluster and a trial, can share a host | Used by the three-node trial next to the legacy cluster (D0a) |
-| **Lifecycle on running clusters (D10)** | **New.** Version change, restart, stop and start, enable TLS and change settings become operations on an installed single-node cluster, once D1 exists | Same, across both nodes, one at a time | **The legacy cluster is the target.** In-place upgrade to 2.6, then add a node, adopting its existing layout (§16) |
+| **Ports and container name (D11)** | **Changes.** Fixed 3900–3903 and `garage` become settings, saved in the cluster file (which already records ports). Defaults stay, so existing clusters are unaffected | Needed so two clusters, or a cluster and a trial, can share a host | Used by the three-node trial next to the legacy cluster (D3) |
+| **Lifecycle on running clusters (D10)** | **New.** Version change, restart, stop and start, enable TLS and change settings become operations on an installed single-node cluster, once C5 exists | Same, across both nodes, one at a time | **The legacy cluster is the target.** In-place upgrade to 2.6, then add a node, adopting its existing layout (§16) |
 | **Settings and cluster file** | `deploymentType: single`, one node. Compose already sets `hostname:`, which avoids the container-ID-as-hostname problem | `deploymentType: dual`, two nodes, `replicationFactor: 2` | `triple`, `replicationFactor: 3`, zone choices |
 | **Install flow code** | Single node assumed in places: `ClusterFile()` builds one node, and `RunSilent` takes one `--host` | **Changes.** Settings holds a node list; the checks, install and smoke test loop over nodes; `--host` repeats | Reuses Stage C's loop; adds zone assignment |
 | **Monitoring** | The NODES tab pairs the one node with Garage's one status entry (a single-node special case) | Normal pairing by hostname; both nodes' host stats | Same |
 | **Health meaning** | One node up, with quorum | Both up for writes; one up shows readable-but-not-writable | Two up is healthy for writes; one up is down for writes (reads only with `degraded`) |
 
-The three-node column is the to-do list for Stage D, which targets the legacy cluster (§16). The single-node edits marked **Changes** are small, and they are placed in C0a–C5 so they land with the two-node work and not as separate releases.
+The three-node column is the to-do list for Stage D, which targets the legacy cluster (§16). The single-node edits marked **Changes** are small, and they are placed in Stage C so they land with the two-node work and not as separate releases.
 
 ---
 
@@ -703,12 +730,12 @@ From Stage D, garage-tui changes clusters that are already running. That include
 
 | Operation | What it does | First needed for |
 |---|---|---|
-| **Survey** | Read-only report of the cluster's state | D0 |
-| **Backup** | Rule 2, on its own, runnable any time | D1 |
-| **Change version** | Pull the new image, change the image tag in compose, `up -d`, health gate; roll back to the old tag if the gate fails | D3 (upgrade to 2.6) |
-| **Restart / stop / start** | One node or the whole cluster, with rule 5's warning | D1 |
-| **Change settings** | Edit `garage.toml` lines (fsync, consistency mode, region, TLS) and restart, node by node | After D1; includes enabling TLS (§14) |
-| **Add a node** | §16.4 | D4 |
+| **Survey** | Read-only report of the cluster's state | C1, then D0 |
+| **Backup** | Rule 2, on its own, runnable any time | C1 |
+| **Change version** | Pull the new image, change the image tag in compose, `up -d`, health gate; roll back if the gate fails | C5, then D2 |
+| **Restart / stop / start** | One node or the whole cluster, with rule 5's warning | C1 |
+| **Change settings** | Edit `garage.toml` lines (fsync, consistency mode, region, TLS) and restart, node by node | After C5; includes enabling TLS (§14) |
+| **Add a node** | §16.4 | C1, then D4 |
 
 Each one is a function in `internal/install` (or a sibling package) with no Bubble Tea imports, used by both the TUI and a `--silent` command, as for install and uninstall.
 
@@ -716,23 +743,37 @@ Each one is a function in `internal/install` (or a sibling package) with no Bubb
 
 - It was installed by the Deno wizard, so its compose file, paths and networking are the wizard's: host networking, `user: uid:gid`, paths from the wizard's prompts. **garage-tui adapts to that layout and does not convert it.** Changing the image tag is the only edit to its compose file; switching to published ports would be a separate, deliberate change.
 - Adoption creates a **new** file, `clusters/<name>.json`, from what the cluster's own files and `config.json` say. That makes it appear in the cluster list like any other, which already works for the legacy entry today. `config.json` stays as is, and the old no-flag behaviour keeps working.
-- Before D2, garage-tui has to learn the wizard's layout from the nodes themselves (D0), not assume it.
+- Before D1, garage-tui has to learn the wizard's layout from the nodes themselves (D0), not assume it.
 
-### 16.4 Open questions to answer before D3 and D4
+### 16.4 Adding a node, and changing version
 
-These need answers from the running cluster's version and from Garage's documentation, **not from guesses or live experiments with made-up payloads**. D0 and the rehearsal on the mac pair settle them.
-- **Upgrade path.** Is 2.1 → 2.6 a direct upgrade, or are there release-note steps (metadata format, layout version) in between? Do the two nodes need to run the same version at the same time, and for how long may they differ?
-- **Write outage during a rolling restart.** With two nodes, writes fail while a node restarts. How long does each restart take on this hardware? Do we ask for a write-free window?
-- **Replication factor when going from 2 to 3 nodes.** The existing cluster has `replication_factor = 2`. §13's three-node table assumes `replication_factor = 3`. **Adding a node doesn't raise the replication factor by itself.** A three-node cluster left at 2 still keeps two copies of each object, spread across three nodes, and its availability is different from §13.1's: an object whose two copies are on the nodes still up can be read and written, but one whose copy is on the down node can't be written. Garage's documentation has to say whether `replication_factor` can be raised on a running cluster, and how. **[verify in D0, from Garage's documentation for 2.6]** The answer decides whether §13's three-node numbers apply to this cluster at all, so it must be settled before D4. If it can't be raised safely, the options are to run three nodes at `replication_factor = 2`, or to stand up a new three-node cluster and copy the data across. That is your decision, with the facts in front of you.
-- **Third node's platform and place.** Which machine is it, what OS, does it use the garage-tui layout or the wizard's, and does it reach the other two on port 3901?
-- **Layout and zones.** The new node's zone and capacity, and how rebalancing is monitored and when it counts as done.
-- **Rollback.** Garage may not run a newer version's metadata with the older binary. If it can't, rollback after the first node upgrade means restoring that node's snapshot, so the snapshot is not optional.
+From Garage's documentation (configuration reference and upgrade guide, read 2026-12-13). **[verify on the mac pair: none of this has been run yet.]**
+
+**Adding a node that raises `replication_factor` (1 → 2 in C1).** Garage says this is *possible but dangerous and not officially supported*. The documented way:
+1. Survey, then back up every node: `garage meta snapshot --all`, `garage.toml`, the compose file, the `cluster_layout` file, and the cluster file.
+2. Prepare the new node: same Garage version, `rpc_secret` and region as the running node, read from the running node, not from defaults.
+3. Stop the applications using the cluster, then **stop the whole cluster**.
+4. Move each `cluster_layout` file aside (the documentation says delete; keeping it is the way back).
+5. Set the new `replication_factor` in **every** `garage.toml`. It must never differ between nodes.
+6. Start all nodes, create a new layout with every node (one zone each), apply it.
+7. `garage repair --all-nodes --yes tables`, then `blocks`; wait until the resync queue is empty. Data may look unavailable meanwhile.
+- **Way back:** stop both, restore node 1's `garage.toml` and `cluster_layout`, start node 1 alone, clear node 2. Only clean if nothing was written after step 6, so writes stay stopped until C2's reads pass.
+
+**Version change, 2.1.0 → 2.6 (C5, D2).** A **minor** upgrade (the first non-zero version number doesn't change), so no migration step and no cluster shutdown: run `garage repair --all-nodes --yes tables`, take the snapshot, then stop, replace and restart one node at a time. With two nodes, writes fail while either one is down. Read the release notes from 2.2 to 2.6 before D2.
+- **Rollback:** don't assume an older binary can read metadata a newer one has written. Restore the snapshot.
+
+**Still open**
+- **Going from 2 to 3 nodes (D4).** Adding a node is a normal layout change if `replication_factor` stays 2: capacity spreads over three nodes, two copies each, and §13's three-node numbers **do not** apply. Getting three copies means the same unsupported procedure as C1, on real data, with a full stop. **Your decision before D4**, with C1's experience in hand. The third option is a new three-node cluster and a copy of the data.
+- **legacy-node-3:** its OS, its layout (garage-tui's or the wizard's), and whether it reaches the others on port 3901.
+- **Zones, capacity** and how rebalancing is watched and judged finished.
 
 ### 16.5 Rehearsal on the mac pair
 
-**Decided 2026-12-09: upgrading the two-node mac cluster is the rehearsal for the legacy cluster.** The mac-node pair stands in for it: install it at an older version (for example v2.1.0, what the wizard installs by default) and run the upgrade to 2.6, restarts and settings changes on it. The third-node step needs a third machine. Options: a third service user with its own Colima on one of the Macs, linux-node (mixed platforms, which §2 rules out for production clusters but is fine for a throwaway rehearsal), or rehearsing only the add-node steps that don't need real hardware. **Decide this before D1.**
+**The mac pair rehearses both legacy operations:** C1 rehearses adding a node (including a `replication_factor` change, which D4 needs if you choose three copies), and C4–C5 rehearse the upgrade from the old version.
 
-### 16.6 Non-standard ports and names (D11, C0d)
+What it does **not** cover: the legacy cluster was installed by the Deno wizard with host networking on Linux, and the mac pair uses garage-tui's layout on Colima. D0 and D1 have to close that gap, and D3's trial runs on the real hosts.
+
+### 16.6 Non-standard ports and names (D11, D3)
 
 What is fixed today, and so has to become a setting:
 - **Ports:** `install.Ports` (S3 3900, RPC 3901, web 3902, admin 3903) is used in about a dozen places: the `garage.toml` template, the compose `ports:` lines, the port-free check, the smoke test's tunnel, the install summaries, and `clusterconn`, which already reads the admin port from the cluster file. Plan: a `Ports` value in Settings, saved in the cluster file (the field exists), with `--port-offset N` as the simple form and individual flags as the override. All four must be free on the node, and RPC ports must be reachable between nodes.

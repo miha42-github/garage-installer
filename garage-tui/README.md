@@ -7,7 +7,7 @@ runtime dependencies. For why it's Go and not another Deno UI, see
 [`../NEW_TUI_PLAN.md`](../NEW_TUI_PLAN.md).
 
 **Status (v0.2.0):** a complete **single-node** deployment on Ubuntu Linux
-or macOS with Colima. Two-node clusters are next (Phase 3, Stage C). The
+or macOS with Colima. Growing a single node to two nodes is next (Phase 3, Stage C). The
 Deno wizard one level up still installs the original two-node
 Ubuntu/Debian cluster, and garage-tui can monitor and manage that cluster
 too.
@@ -89,7 +89,7 @@ type the exact name.
 
 ## Preparing a node (one time, as an admin)
 
-The Install screen's first page shows this checklist for Ubuntu or macOS (choose with `←`/`→` on the Node OS row), with your host, user and workstation key filled in. `ctrl+s` saves it to `~/.garage-installer/`, and `garage-tui node-setup` prints it without the TUI. After you connect, the next screen checks the node and points each failed check at the step that fixes it.
+The Install screens start with the deployment type (1, 2 or 3 nodes) and then ask for each node. They show this checklist for Ubuntu or macOS (choose with `←`/`→` on the Node OS row), with your host, user and workstation key filled in. `ctrl+s` saves it to `~/.garage-installer/`, and `garage-tui node-setup` prints it without the TUI. After you connect, the next screen checks the node and points each failed check at the step that fixes it.
 
 garage-tui connects as an unprivileged `garage` user, so that user has to
 exist first. The full steps are in
@@ -219,5 +219,5 @@ is in [`PHASE_3_GARAGE_INSTALLER.md`](../PHASE_3_GARAGE_INSTALLER.md) §12.
 |---|---|
 | [`PHASE_1_GARAGE_INSTALLER.md`](../PHASE_1_GARAGE_INSTALLER.md) | Status dashboard |
 | [`PHASE_2_GARAGE_INSTALLER.md`](../PHASE_2_GARAGE_INSTALLER.md) | Bucket/key administration |
-| [`PHASE_3_GARAGE_INSTALLER.md`](../PHASE_3_GARAGE_INSTALLER.md) | Platform-independent install: Stage A (Ubuntu) and Stage B (macOS) done, Stage C (two nodes) next |
+| [`PHASE_3_GARAGE_INSTALLER.md`](../PHASE_3_GARAGE_INSTALLER.md) | Platform-independent install: Stage A (Ubuntu) and Stage B (macOS) done, Stage C (two nodes: grow, then upgrade) next |
 | [`PHASE_4_GARAGE_INSTALLER.md`](../PHASE_4_GARAGE_INSTALLER.md) | Monitoring v2: metrics, host stats, ACTIVITY, events |

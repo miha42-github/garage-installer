@@ -45,7 +45,7 @@ func TestNoKeyAndQuoting(t *testing.T) {
 
 func TestOSSpecific(t *testing.T) {
 	mac := Guide(Params{OS: MacOS, Host: "h"})
-	for _, want := range []string{"sysadminctl", "com.apple.access_ssh", "brew install colima", "colima start", "PATH=/opt/homebrew/bin", "LaunchDaemon", "/Users/garage"} {
+	for _, want := range []string{"sysadminctl", "com.apple.access_ssh", "brew install colima", "colima start", "PATH=/opt/homebrew/bin", "/Users/garage"} {
 		if !strings.Contains(mac, want) {
 			t.Errorf("macOS guide lacks %q", want)
 		}
@@ -69,7 +69,11 @@ func TestOSSpecific(t *testing.T) {
 func TestChecksMapToSteps(t *testing.T) {
 	for _, os := range []OS{Ubuntu, MacOS} {
 		steps := Steps(Params{OS: os})
-		for _, c := range []string{"Service user", "Docker CLI", "Docker daemon", "Docker Compose", "Restart after reboot"} {
+		want := []string{"Service user", "Docker CLI", "Docker daemon", "Docker Compose"}
+		if os == Ubuntu { // start at boot isn't set up on macOS; it is left to host tooling
+			want = append(want, "Restart after reboot")
+		}
+		for _, c := range want {
 			if StepFor(steps, c) == 0 {
 				t.Errorf("%s: no step verifies the %q check", os, c)
 			}

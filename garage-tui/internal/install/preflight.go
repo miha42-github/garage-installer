@@ -464,7 +464,7 @@ func (f *Facts) checkBoot(ctx context.Context, r Runner, s Settings) Check {
 			detail = "Colima has a LaunchAgent, which only runs when " + s.SSHUser + " logs in to the desktop"
 		}
 		return Check{Name: name, Status: Warn, Detail: detail,
-			Fix: "Optional: a LaunchDaemon with UserName " + s.SSHUser + " that runs `colima start` at boot (needs an admin)."}
+			Fix: "garage-tui doesn't set up start at boot; that is host tooling, such as headless-macs."}
 	}
 }
 

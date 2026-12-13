@@ -30,65 +30,179 @@ func send(t *testing.T, m Model, ks ...tea.KeyPressMsg) Model {
 	return m
 }
 
-func TestFirstScreenShowsTheChecklistForTheChosenOS(t *testing.T) {
+// nodesScreen is the second screen with n nodes, all set to macOS.
+func nodesScreen(t *testing.T, n int) Model {
+	t.Helper()
+	m := send(t, New(), typed(string(rune('0'+n)))...)
+	if m.phase != phaseNodes || len(m.nodes) != n {
+		t.Fatalf("after choosing %d nodes: phase=%v rows=%d", n, m.phase, len(m.nodes))
+	}
+	for i := range m.nodes {
+		m.nodes[i].os = nodesetup.MacOS
+	}
+	return m
+}
+
+// The deployment type is the first screen, and it sets how many nodes the
+// next screen asks for.
+func TestTypeScreenIsFirstAndSetsTheNodeCount(t *testing.T) {
 	m := New()
-	m = send(t, m, typed("mac-node-2")...)
-	m.nodeOS = nodesetup.MacOS
+	if m.phase != phaseType {
+		t.Fatalf("first screen = %v, want the deployment type", m.phase)
+	}
 	body := m.Body(100)
-	for _, want := range []string{"macOS (Colima)", "Create the service user", "Install Colima", "Start Colima as the service user", "ctrl+s"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("macOS first screen lacks %q:\n%s", want, body)
+	for _, old := range []string{"Development only", "failed disk loses data", "survives one node going down"} {
+		if strings.Contains(body, old) {
+			t.Errorf("the type screen still says %q", old)
 		}
 	}
-	if strings.Contains(body, "adduser") || strings.Contains(body, "<your-key>") {
-		t.Error("the first screen still has the old Ubuntu text or a key placeholder")
+	for _, want := range []string{"1 · Deployment type", "Reads and writes stop while the node is down", "reads continue and writes stop", "reads and writes both continue"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the type screen lacks %q:\n%s", want, body)
+		}
 	}
-
-	// Tab twice to the OS row, then the arrow keys flip it.
-	m = send(t, m, key(tea.KeyTab), key(tea.KeyTab))
-	if m.focus != 2 {
-		t.Fatalf("focus = %d, want the OS row (2)", m.focus)
+	for n := 1; n <= 3; n++ {
+		if got := len(nodesScreen(t, n).nodes); got != n {
+			t.Errorf("choosing %d: %d node rows", n, got)
+		}
 	}
-	m = send(t, m, key(tea.KeyRight))
-	if m.nodeOS != nodesetup.Ubuntu {
-		t.Errorf("right arrow on the OS row left it at %q", m.nodeOS)
+	// Up/down then enter works too, and Esc goes back to the menu.
+	m = send(t, New(), key(tea.KeyDown), key(tea.KeyEnter))
+	if m.nodeCount != 2 || m.phase != phaseNodes {
+		t.Errorf("down+enter: count=%d phase=%v, want 2 nodes", m.nodeCount, m.phase)
 	}
-	if body := m.Body(100); !strings.Contains(body, "Ubuntu (Docker)") || strings.Contains(body, "Install Colima") {
-		t.Errorf("Ubuntu checklist expected after the toggle:\n%s", body)
-	}
-	// Typing on the OS row must not edit the host.
-	m = send(t, m, typed("zzz")...)
-	if got := m.userFields[0].value; got != "mac-node-2" {
-		t.Errorf("typing on the OS row changed the host to %q", got)
+	if _, cmd := New().Update(key(tea.KeyEscape)); cmd == nil {
+		t.Error("esc on the first screen should leave the wizard")
 	}
 }
 
-func TestSaveChecklist(t *testing.T) {
+func TestNodesScreenShowsExactCommands(t *testing.T) {
+	m := nodesScreen(t, 1)
+	m = send(t, m, typed("mac-node-2")...)
+	body := m.Body(100)
+	for _, want := range []string{"2 · Node", "host: mac-node-2", "macOS (Colima)", "Create the service user", "Install Colima",
+		"sudo sysadminctl -addUser garage", "sudo createhomedir -c -u garage", "Run on the node, as an admin:", "ctrl+s"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("macOS node screen lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "adduser") || strings.Contains(body, "<your-key>") {
+		t.Error("the old Ubuntu text or a key placeholder is on the macOS screen")
+	}
+
+	// Tab twice to the OS cell, then the arrow keys flip it.
+	m = send(t, m, key(tea.KeyTab), key(tea.KeyTab))
+	if m.cell != 2 {
+		t.Fatalf("cell = %d, want the OS cell (2)", m.cell)
+	}
+	m = send(t, m, key(tea.KeyRight))
+	if m.nodes[0].os != nodesetup.Ubuntu {
+		t.Errorf("right arrow on the OS cell left it at %q", m.nodes[0].os)
+	}
+	if body := m.Body(100); !strings.Contains(body, "Ubuntu (Docker)") || strings.Contains(body, "Install Colima") || !strings.Contains(body, "sudo adduser") {
+		t.Errorf("Ubuntu checklist expected after the toggle:\n%s", body)
+	}
+	m = send(t, m, typed("zzz")...) // typing on the OS cell must not edit anything
+	if h := m.nodes[0].host; h != "mac-node-2" {
+		t.Errorf("typing on the OS cell changed the host to %q", h)
+	}
+}
+
+func TestTwoNodesAreEnteredOnOneScreen(t *testing.T) {
+	m := nodesScreen(t, 2)
+	m = send(t, m, typed("mac-node-1")...)
+	m = send(t, m, key(tea.KeyTab), key(tea.KeyTab), key(tea.KeyTab)) // host, user, OS of node 1 -> host of node 2
+	if m.cell != 3 {
+		t.Fatalf("cell = %d, want node 2's host (3)", m.cell)
+	}
+	m = send(t, m, typed("mac-node-2")...)
+	body := m.Body(120)
+	for _, want := range []string{"2 · The 2 nodes", "Node 1", "host: mac-node-1", "Node 2", "host: mac-node-2", "Preparing node 2 (macOS (Colima))"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("two-node screen lacks %q:\n%s", want, body)
+		}
+	}
+	// Node 2's commands use node 2's host.
+	m = send(t, m, tea.KeyPressMsg{Code: tea.KeyPgDown}, tea.KeyPressMsg{Code: tea.KeyPgDown})
+	if body := m.Body(120); !strings.Contains(body, "<admin>@mac-node-2:/tmp/garage-tui.pub") {
+		t.Errorf("step 3 should use node 2's host:\n%s", body)
+	}
+	// A new row starts like the first.
+	if m.nodes[1].user != "garage" {
+		t.Errorf("node 2's user = %q", m.nodes[1].user)
+	}
+}
+
+func TestStepNavigation(t *testing.T) {
+	m := nodesScreen(t, 1)
+	m = send(t, m, typed("mac-node-2")...)
+	m = send(t, m, tea.KeyPressMsg{Code: tea.KeyPgDown}, tea.KeyPressMsg{Code: tea.KeyPgDown}) // step 3: the key
+	body := m.Body(100)
+	for _, want := range []string{"Step 3: Let your workstation log in", "scp ", "<admin>@mac-node-2:/tmp/garage-tui.pub", "ssh -t <admin>@mac-node-2"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("step 3 lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "sudo sysadminctl") {
+		t.Error("step 1's commands are still shown on step 3")
+	}
+	if h := m.nodes[0].host; h != "mac-node-2" {
+		t.Errorf("the step keys edited the host: %q", h)
+	}
+	m = send(t, m, tea.KeyPressMsg{Code: tea.KeyPgUp}, tea.KeyPressMsg{Code: tea.KeyPgUp}, tea.KeyPressMsg{Code: tea.KeyPgUp})
+	if m.stepSel != 0 {
+		t.Errorf("pgup past the first step: stepSel = %d", m.stepSel)
+	}
+	m.stepSel = 99 // past the end shows the last step
+	if body := m.Body(100); !strings.Contains(body, "Step 5: Start Colima") || strings.Contains(body, "LaunchDaemon") {
+		t.Errorf("the last macOS step should be starting Colima, with no boot setup:\n%s", body)
+	}
+	long := nodesetup.StepText(nodesetup.Steps(m.setupParams(0))[2], 90, 4)
+	if !strings.Contains(long, "more lines: ctrl+s saves them all") {
+		t.Errorf("a long step should be cut short:\n%s", long)
+	}
+}
+
+func TestSaveChecklists(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	m := New()
-
-	// No host yet: say why nothing was saved.
+	m := nodesScreen(t, 2)
 	m = send(t, m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	if m.err == "" || m.note != "" {
 		t.Errorf("without a host: err=%q note=%q, want an error and no note", m.err, m.note)
 	}
-
 	m.err = ""
-	m = send(t, m, typed("Mac-Node-2")...)
-	m.nodeOS = nodesetup.MacOS
+	m.nodes[0].host, m.nodes[1].host = "Mac-Node-1", "mac-node-2"
 	m = send(t, m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
-	want := filepath.Join(home, ".garage-installer", "node-setup-mac-node-2-macos.md")
-	if m.err != "" || !strings.Contains(m.note, want) {
-		t.Fatalf("err=%q note=%q, want it saved to %s", m.err, m.note, want)
+	for _, name := range []string{"node-setup-mac-node-1-macos.md", "node-setup-mac-node-2-macos.md"} {
+		b, err := os.ReadFile(filepath.Join(home, ".garage-installer", name))
+		if err != nil {
+			t.Fatalf("%v (err=%q note=%q)", err, m.err, m.note)
+		}
+		if !strings.Contains(strings.ToLower(string(b)), strings.TrimSuffix(strings.TrimPrefix(name, "node-setup-"), "-macos.md")) {
+			t.Errorf("%s doesn't mention its host", name)
+		}
 	}
-	b, err := os.ReadFile(want)
-	if err != nil {
-		t.Fatal(err)
+}
+
+func TestConnectValidation(t *testing.T) {
+	m := nodesScreen(t, 2)
+	m = send(t, m, key(tea.KeyEnter))
+	if m.phase != phaseNodes || !strings.Contains(m.err, "node 1") {
+		t.Errorf("blank host: phase=%v err=%q", m.phase, m.err)
 	}
-	if !strings.Contains(string(b), "mac-node-2") && !strings.Contains(string(b), "Mac-Node-2") {
-		t.Error("the saved checklist doesn't mention the host")
+	m.nodes[0].host, m.nodes[1].host = "mac-node-1", " mac-node-1 "
+	m = send(t, m, key(tea.KeyEnter))
+	if m.phase != phaseNodes || !strings.Contains(m.err, "same host") {
+		t.Errorf("the same host twice: phase=%v err=%q", m.phase, m.err)
 	}
+	m.nodes[1].host = "mac-node-2"
+	next, cmd := m.Update(key(tea.KeyEnter))
+	m = next.(Model)
+	if m.phase != phaseReady || cmd == nil || m.nodes[0].status != nsConnecting || m.nodes[1].status != nsConnecting {
+		t.Errorf("valid rows: phase=%v statuses=%v/%v cmd=%v", m.phase, m.nodes[0].status, m.nodes[1].status, cmd != nil)
+	}
+	m.closeNodes(0)
 }
 
 // Only checks that a setup step verifies are shown early; the rest wait for
@@ -109,49 +223,84 @@ func TestReadinessChecksFilter(t *testing.T) {
 	}
 }
 
-// A failed check points at the checklist step that fixes it, for the node's
-// real OS (here macOS), not the one guessed on the first screen.
-func TestReadyScreenPointsAtTheFixingStep(t *testing.T) {
-	m := New()
-	m.nodeOS = nodesetup.Ubuntu
-	m.phase = phaseReady
-	m.facts = &install.Facts{Platform: install.Platform{OS: "darwin", Arch: "arm64"}}
-	m.checks = []install.Check{
-		{Name: "Service user", Status: install.Pass, Detail: "garage (uid 502)"},
-		{Name: "Docker daemon", Status: install.Fail, Detail: "no daemon", Fix: "start Colima"},
+func readyScreen(t *testing.T, n int) Model {
+	t.Helper()
+	m := nodesScreen(t, n)
+	m.phase, m.stepSel = phaseReady, -1
+	for i := range m.nodes {
+		m.nodes[i].host = []string{"mac-node-1", "mac-node-2", "mac-node-3"}[i]
+		m.nodes[i].status = nsDone
+		m.nodes[i].facts = &install.Facts{Platform: install.Platform{OS: "darwin", Arch: "arm64"}}
+		m.nodes[i].checks = []install.Check{{Name: "Service user", Status: install.Pass, Detail: "garage (uid 502)"}}
 	}
-	body := m.Body(100)
-	if !strings.Contains(body, "step 5: Start Colima as the service user") {
-		t.Errorf("expected a pointer to the macOS step that starts Colima:\n%s", body)
-	}
-	if !strings.Contains(body, "Do the steps above") {
-		t.Errorf("expected guidance on what to do next:\n%s", body)
-	}
+	return m
+}
 
-	// Enter is refused while a check fails; it moves on once none does.
+// A failed check points at the step that fixes it, in the node's real OS,
+// and shows that step's exact commands for that node.
+func TestReadyScreenShowsTheFixingCommands(t *testing.T) {
+	m := readyScreen(t, 2)
+	m.nodes[1].checks = append(m.nodes[1].checks, install.Check{Name: "Docker daemon", Status: install.Fail, Detail: "no daemon"})
+	body := m.Body(100)
+	for _, want := range []string{"Node 1  garage@mac-node-1", "Node 2  garage@mac-node-2", "→ step 5: Start Colima as the service user",
+		"Step 5: Start Colima as the service user", "ssh garage@mac-node-2", "export PATH=/opt/homebrew/bin", "colima start --cpu 2 --memory 2 --disk 20", "for node 2"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("readiness screen lacks %q:\n%s", want, body)
+		}
+	}
 	m = send(t, m, key(tea.KeyEnter))
 	if m.phase != phaseReady || m.err == "" {
 		t.Errorf("enter with a failed check: phase=%v err=%q", m.phase, m.err)
 	}
-	m.checks[1].Status = install.Pass
-	m = send(t, m, key(tea.KeyEnter))
-	if m.phase != phaseType {
-		t.Errorf("enter with every check passing: phase=%v, want the deployment type screen", m.phase)
+	// pgup shows the step before the one that fixes it.
+	m = send(t, m, tea.KeyPressMsg{Code: tea.KeyPgUp})
+	if body := m.Body(100); !strings.Contains(body, "Step 4: Install Colima") {
+		t.Errorf("pgup should move to step 4:\n%s", body)
 	}
 }
 
-func TestTypeScreenUsesTheAvailabilityWording(t *testing.T) {
-	m := New()
-	m.phase = phaseType
+func TestReadyScreenWhenLoginFails(t *testing.T) {
+	m := readyScreen(t, 1)
+	m.nodes[0].status, m.nodes[0].err, m.nodes[0].checks, m.nodes[0].facts = nsFailed, "ssh: handshake failed: unable to authenticate", nil, nil
 	body := m.Body(100)
-	for _, old := range []string{"Development only", "failed disk loses data", "survives one node going down"} {
-		if strings.Contains(body, old) {
-			t.Errorf("the deployment type screen still says %q", old)
+	for _, want := range []string{"can't log in", "unable to authenticate", "steps 1–3", "Step 1: Create the service user", "sudo sysadminctl -addUser garage"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("login-failure screen lacks %q:\n%s", want, body)
 		}
 	}
-	for _, want := range []string{"Reads and writes stop while the node is down", "reads continue and writes stop", "reads and writes both continue"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("the deployment type screen lacks %q:\n%s", want, body)
-		}
+}
+
+// One node continues to Settings; two or more stop with a note until
+// the cluster install exists.
+func TestReadyContinuesOnlyForASingleNode(t *testing.T) {
+	m := readyScreen(t, 1)
+	if body := m.Body(100); !strings.Contains(body, "The node is ready.") {
+		t.Errorf("single node: %s", body)
+	}
+	m = send(t, m, key(tea.KeyEnter))
+	if m.phase != phaseSettings {
+		t.Errorf("single node: phase=%v, want settings", m.phase)
+	}
+
+	m = readyScreen(t, 2)
+	body := m.Body(100)
+	if !strings.Contains(body, "All 2 nodes are ready.") || !strings.Contains(body, "isn't built yet") {
+		t.Errorf("two nodes ready:\n%s", body)
+	}
+	m = send(t, m, key(tea.KeyEnter))
+	if m.phase != phaseReady || !strings.Contains(m.err, "isn't built yet") {
+		t.Errorf("two nodes: phase=%v err=%q, want to stay with a not-built note", m.phase, m.err)
+	}
+}
+
+func TestBackNavigation(t *testing.T) {
+	m := readyScreen(t, 1)
+	m = send(t, m, key(tea.KeyEscape))
+	if m.phase != phaseNodes {
+		t.Errorf("esc from readiness: %v, want the nodes screen", m.phase)
+	}
+	m = send(t, m, key(tea.KeyEscape))
+	if m.phase != phaseType {
+		t.Errorf("esc from the nodes screen: %v, want the type screen", m.phase)
 	}
 }

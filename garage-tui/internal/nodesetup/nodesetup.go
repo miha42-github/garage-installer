@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // OS is the node's operating system.
@@ -160,8 +162,10 @@ func keyBlocks(p Params, home, group string) []Block {
 			"# Copy YOUR WORKSTATION's public key, the machine you run garage-tui from.",
 			"# Not the node's own key. <admin> is any account on the node that can sudo.",
 			fmt.Sprintf("scp %s <admin>@%s:/tmp/garage-tui.pub", q(p.key()), h),
-			fmt.Sprintf(`ssh -t <admin>@%s "sudo install -d -m 700 -o %s -g %s %s/.ssh && sudo install -m 600 -o %s -g %s /tmp/garage-tui.pub %s/.ssh/authorized_keys && rm /tmp/garage-tui.pub"`,
-				h, u, group, home, u, group, home),
+			fmt.Sprintf("ssh -t <admin>@%s \\", h),
+			fmt.Sprintf(`  "sudo install -d -m 700 -o %s -g %s %s/.ssh && \`, u, group, home),
+			fmt.Sprintf(`   sudo install -m 600 -o %s -g %s /tmp/garage-tui.pub \`, u, group),
+			fmt.Sprintf(`     %s/.ssh/authorized_keys && rm /tmp/garage-tui.pub"`, home),
 		}})
 }
 
@@ -258,38 +262,14 @@ func macSteps(p Params) []Step {
 		},
 		{
 			Title: "Start Colima as the service user",
-			Why:   "Colima runs per user. A non-interactive SSH session has no Homebrew on its PATH, which `colima start` needs, so it is set here. Keep it small: the Mac may already run a large VM.",
+			Why:   "Colima runs per user, so log in as the service user and start it. The PATH line is needed because Homebrew isn't on a non-interactive SSH session's PATH, and `colima start` needs it. Keep it small: the Mac may already run a large VM.",
 			Blocks: []Block{{NodeService, []string{
-				fmt.Sprintf("ssh %s@%s '%s colima start --cpu 2 --memory 2 --disk 20'", u, h, brewPath),
-				fmt.Sprintf("ssh %s@%s '%s colima status'", u, h, brewPath),
+				fmt.Sprintf("ssh %s@%s", u, h),
+				"export " + brewPath,
+				"colima start --cpu 2 --memory 2 --disk 20",
+				"colima status",
 			}}},
 			Checks: []string{"Docker daemon", "Workdir"},
-		},
-		{
-			Title: "Start Colima at boot",
-			Why:   "Recommended, but not yet verified by garage-tui. Colima does not come back after a reboot by itself, so Garage stays down until it is started again. A LaunchDaemon that runs as the service user fixes that. A LaunchAgent isn't enough, because it only runs after a desktop login. garage-tui only warns about this; it can't set it up.",
-			Blocks: []Block{{NodeAdmin, []string{
-				"# /Library/LaunchDaemons/com.garage-tui.colima.plist (mode 644, owner root:wheel):",
-				`<?xml version="1.0" encoding="UTF-8"?>`,
-				`<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`,
-				`<plist version="1.0"><dict>`,
-				`  <key>Label</key><string>com.garage-tui.colima</string>`,
-				fmt.Sprintf(`  <key>UserName</key><string>%s</string>`, u),
-				`  <key>ProgramArguments</key><array>`,
-				`    <string>/opt/homebrew/bin/colima</string><string>start</string><string>--foreground</string>`,
-				`    <string>--cpu</string><string>2</string><string>--memory</string><string>2</string><string>--disk</string><string>20</string>`,
-				`  </array>`,
-				`  <key>EnvironmentVariables</key><dict>`,
-				fmt.Sprintf(`    <key>HOME</key><string>%s</string>`, home),
-				`    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>`,
-				`  </dict>`,
-				`  <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>`,
-				`</dict></plist>`,
-				"",
-				"sudo launchctl bootstrap system /Library/LaunchDaemons/com.garage-tui.colima.plist",
-			}}},
-			Checks:   []string{"Restart after reboot"},
-			Optional: true,
 		},
 	}
 }
@@ -326,4 +306,29 @@ func Guide(p Params) string {
 		}
 	}
 	return b.String()
+}
+
+// StepText renders one step for the screen: what it does and why, then the
+// exact commands under "Run <where>:". Commands are never wrapped, so they
+// stay copyable; the explanation is wrapped to width. If the step is longer
+// than maxLines (0 = no limit), the rest is left to the saved guide.
+func StepText(s Step, width, maxLines int) string {
+	var lines []string
+	lines = append(lines, fmt.Sprintf("Step %d: %s", s.N, s.Title))
+	if width > 8 {
+		lines = append(lines, strings.Split(ansi.Wrap(s.Why, width, ""), "\n")...)
+	} else {
+		lines = append(lines, s.Why)
+	}
+	for _, b := range s.Blocks {
+		lines = append(lines, "", fmt.Sprintf("Run %s:", b.Where))
+		for _, l := range b.Lines {
+			lines = append(lines, "  "+l)
+		}
+	}
+	if maxLines > 0 && len(lines) > maxLines {
+		more := len(lines) - (maxLines - 1)
+		lines = append(lines[:maxLines-1], fmt.Sprintf("… %d more lines: ctrl+s saves them all", more))
+	}
+	return strings.Join(lines, "\n")
 }
