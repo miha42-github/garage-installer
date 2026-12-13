@@ -1,3 +1,6 @@
+# Node examples
+node_modules/
+
 # Deno
 .deno/
 deno.lock

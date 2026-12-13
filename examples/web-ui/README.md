@@ -25,6 +25,6 @@ garage-tui's **Manage**.
   encrypted. Use this with development clusters on a network you trust.
 - The image is pinned. Set `GARAGE_UI_IMAGE` to try a newer one.
 
-**Tried:** the `docker run` command this script builds, against a two-node
-cluster with HTTPS on macOS: the dashboard loaded. The script itself, uploads
-through the UI and clusters without HTTPS have not been tried.
+**Tried:** against a two-node cluster with HTTPS on macOS, the script started the
+UI and it answered; the dashboard loaded from the same `docker run` command.
+Uploads through the UI and clusters without HTTPS have not been tried.
