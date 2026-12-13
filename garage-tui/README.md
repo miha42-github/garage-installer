@@ -181,6 +181,20 @@ Filter examples: `Put` matches any text column containing "put";
 numbers in the column's units; `!bucket:tmp` negates. A space means AND
 and a comma means OR.
 
+### Growing one node to two
+
+```bash
+garage-tui add-node --cluster NAME --host NEW_HOST [--user garage]
+garage-tui add-node --cluster NAME --rollback     # undo an unfinished run
+```
+
+It reads both nodes, shows what will change and waits for the cluster name to be
+typed. **The service is down while it runs.** It changes `replication_factor`
+from 1 to 2, which Garage does not officially support on an existing cluster, so
+it copies the metadata first, moves the old layout aside instead of deleting it,
+and checks that buckets, keys and a test object survived. Rerun the same command
+to resume. Two-node uninstall isn't built yet.
+
 ## Building for distribution
 
 ```bash

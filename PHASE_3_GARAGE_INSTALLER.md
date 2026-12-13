@@ -484,8 +484,8 @@ The order is fixed (2026-12-13): **grow to two → prove it → tear down → in
 
 | # | Milestone | Done when |
 |---|---|---|
-| **C1** | **Grow `mac-node-1` from one node to two** (D12, §16.4): the "add node" management operation, with survey, backup, preview and typed confirmation, checkpoints and a way back. Includes the D6 fsync settings. | Two healthy nodes, `replication_factor = 2`, existing buckets, keys and objects intact. The S3 endpoint on `mac-node-1` and its keys are unchanged. |
-| **C2** | **Prove both nodes serve the data**, then the failure test (§13.4, with your approval) | Objects written before C1 read back through each node; an object written through either node reads through the other; reads continue and writes fail with one node down. Results in §12. |
+| **C1** | **Grow `mac-node-1` from one node to two** (D12, §16.4). **Done 2026-12-13** with `garage-tui add-node` (§12). No TUI screen yet; the D6 fsync settings are left out until D6 is decided. The "add node" management operation, with survey, backup, preview and typed confirmation, checkpoints and a way back. Includes the D6 fsync settings. | Two healthy nodes, `replication_factor = 2`, existing buckets, keys and objects intact. The S3 endpoint on `mac-node-1` and its keys are unchanged. |
+| **C2** | **Prove both nodes serve the data** (*done 2026-12-13, §12*), then the failure test (§13.4, with your approval; *still to run*) | Objects written before C1 read back through each node; an object written through either node reads through the other; reads continue and writes fail with one node down. Results in §12. |
 | **C3** | **Tear the two-node cluster down**, through the TUI and `uninstall --silent` (§7.1). This destroys the data on `mac-node-1`, so it is confirmed again at the time. | Both nodes clean; cluster file archived once; a rerun is a no-op; an unreachable node is reported and the rerun finishes after it returns. |
 | **C4** | **Fresh two-node install at the old version** (v2.1.0, what the legacy cluster runs) (§8) | Healthy at v2.1.0 with test buckets and objects; `garage-tui -cluster <name>` shows both nodes with host stats, and BUCKETS and KEYS work. |
 | **C5** | **Upgrade in place, 2.1.0 → 2.6** (§16.4): the "change version" operation, one node at a time, with backup and health gates | Both nodes on 2.6, objects and keys unchanged, write outage per node timed; a deliberately failed step resumes or rolls back. |
@@ -629,6 +629,14 @@ These checks ran read-only over SSH as **`admin`**, the admin user who owns the 
   No reinstall was done here: Stage C's two-node install on a clean mac-node-1 proves that.
 
 **Stage B is complete.**
+
+### C1 and C2: mac-node-1 grown to two nodes, 2026-12-13
+
+- **`add-node` worked on real nodes, with one bug found and fixed on the way.** `replication_factor` 1 → 2 by the §16.4 procedure: metadata copied, `cluster_layout` moved aside, new two-zone layout applied as version 1. Buckets and keys matched afterwards, and a test object written before the change read back through both nodes.
+- **Bug:** a node can't be identified by its missing `lastSeenSecsAgo` in `GetClusterStatus`. Just after connecting, a peer has none either, so the new node was recorded with the old node's ID and both layout roles went to one node. Garage refused to apply that layout, so nothing was lost. Now `garage node id -q` is asked on each node, and an affected checkpoint repairs itself on the next run.
+- **Cross-node:** 8 MiB written through each node read back identically through the other. Both nodes then held 3 objects and 16 blocks with an empty resync queue.
+- **Not exercised:** `--rollback`, and copying a large existing data set (the cluster held no object data when it was grown).
+
 
 ---
 

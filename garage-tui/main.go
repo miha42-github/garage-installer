@@ -26,6 +26,8 @@ func main() {
 		switch os.Args[1] {
 		case "install":
 			os.Exit(runInstall(os.Args[2:]))
+		case "add-node":
+			os.Exit(runAddNode(os.Args[2:]))
 		case "uninstall":
 			os.Exit(runUninstall(os.Args[2:]))
 		case "node-setup":
@@ -63,6 +65,9 @@ func usage() {
       Install a single node without the TUI. Re-run the same command to resume.
 
   garage-tui uninstall --silent --cluster NAME [--delete-data --confirm NAME]
+  garage-tui add-node --cluster NAME --host HOST [--user garage] [--workdir ~/garage]
+                      [--zone dc2] [--confirm NAME] | --rollback
+                      grow a single-node cluster to two (stops the service meanwhile)
       Stop and remove a cluster installed by garage-tui, without the TUI. The
       data is kept unless you pass both --delete-data and --confirm NAME (the
       cluster name, typed again). The cluster file is archived, not deleted.
@@ -142,6 +147,36 @@ func runUninstall(args []string) int {
 		return 2
 	default:
 		fmt.Fprintln(os.Stderr, "garage-tui uninstall:", err)
+		return 1
+	}
+}
+
+func runAddNode(args []string) int {
+	fs := flag.NewFlagSet("add-node", flag.ContinueOnError)
+	fs.Usage = usage
+	var o install.AddNodeOptions
+	fs.StringVar(&o.Cluster, "cluster", "", "cluster name (~/.garage-installer/clusters/NAME.json)")
+	fs.StringVar(&o.Host, "host", "", "SSH host or ~/.ssh/config alias of the joining node")
+	fs.StringVar(&o.SSHUser, "user", "", "service user on the joining node (default garage)")
+	fs.StringVar(&o.Workdir, "workdir", "", "workdir on the joining node (default ~/garage)")
+	fs.StringVar(&o.Zone, "zone", "", "zone of the joining node (default dc2)")
+	fs.StringVar(&o.Confirm, "confirm", "", "the cluster name, to proceed without being asked")
+	fs.BoolVar(&o.Rollback, "rollback", false, "undo an unfinished add-node")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	err := install.RunAddNode(ctx, o, os.Stdin, os.Stdout)
+	var usageErr install.UsageError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &usageErr):
+		fmt.Fprintln(os.Stderr, "garage-tui add-node:", err)
+		return 2
+	default:
+		fmt.Fprintln(os.Stderr, "garage-tui add-node:", err)
 		return 1
 	}
 }
