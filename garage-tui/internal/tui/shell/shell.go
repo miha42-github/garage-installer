@@ -19,6 +19,7 @@ import (
 
 	"garage-tui/internal/clusterconn"
 	"garage-tui/internal/config"
+	"garage-tui/internal/install"
 	"garage-tui/internal/poller"
 	"garage-tui/internal/sshexec"
 	"garage-tui/internal/tui"
@@ -76,22 +77,22 @@ type Model struct {
 	opts          Options
 	width, height int
 
-	menuIdx      int
-	inContent    bool
-	clusters     []Cluster
-	clusterIdx   int
-	current      *Cluster
-	connecting   string
-	connErr      string
-	dash         *tui.Model
-	dashClients  []*sshexec.Client
-	inst         installer.Model
-	uninst       *installer.UninstallModel
-	uninstClient *sshexec.Client
-	uninstBusy   bool
-	uninstErr    string
-	notice       string
-	quitting     bool
+	menuIdx     int
+	inContent   bool
+	clusters    []Cluster
+	clusterIdx  int
+	current     *Cluster
+	connecting  string
+	connErr     string
+	dash        *tui.Model
+	dashClients []*sshexec.Client
+	inst        installer.Model
+	uninst      *installer.UninstallModel
+	uninstClose func() // releases the uninstall's node connections
+	uninstBusy  bool
+	uninstErr   string
+	notice      string
+	quitting    bool
 }
 
 // New builds the shell.
@@ -242,8 +243,8 @@ func (m Model) Close() {
 	for _, c := range m.dashClients {
 		_ = c.Close()
 	}
-	if m.uninstClient != nil {
-		_ = m.uninstClient.Close()
+	if m.uninstClose != nil {
+		m.uninstClose()
 	}
 	m.inst.Close()
 }
@@ -328,10 +329,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.uninstErr = msg.err.Error()
 			return m, nil
 		}
-		u := installer.NewUninstall(msg.cfg, msg.client)
+		u := installer.NewUninstall(msg.cfg, msg.nodes)
 		nm, _ := u.Update(m.childSize())
 		u = nm.(installer.UninstallModel)
-		m.uninst, m.uninstClient = &u, msg.client
+		m.uninst, m.uninstClose = &u, msg.close
 		return m, nil
 
 	case connectedMsg:
@@ -365,10 +366,10 @@ func (m Model) instFinishedOrIdle() bool {
 }
 
 func (m *Model) dropUninstall() {
-	if m.uninstClient != nil {
-		_ = m.uninstClient.Close()
+	if m.uninstClose != nil {
+		m.uninstClose()
 	}
-	m.uninst, m.uninstClient = nil, nil
+	m.uninst, m.uninstClose = nil, nil
 }
 
 func (m Model) sizeCmd() tea.Cmd {
@@ -462,26 +463,40 @@ func (m Model) open() (tea.Model, tea.Cmd) {
 }
 
 func (m Model) canUninstall() bool {
-	return m.current != nil && !m.current.Legacy && m.current.Cfg != nil && len(m.current.Cfg.Nodes) == 1
+	return m.current != nil && !m.current.Legacy && m.current.Cfg != nil && len(m.current.Cfg.Nodes) > 0
 }
 
 type uninstallReadyMsg struct {
-	client *sshexec.Client
-	cfg    *config.GarageClusterFile
-	err    error
+	nodes []install.UninstallNode
+	close func()
+	cfg   *config.GarageClusterFile
+	err   error
 }
 
+// startUninstall connects to every node. It goes ahead as long as one
+// answers: the screen says which don't, and a later run finishes them.
 func (m *Model) startUninstall() tea.Cmd {
 	cfg := m.current.Cfg
 	m.uninstBusy, m.uninstErr = true, ""
 	return func() tea.Msg {
-		n := cfg.Nodes[0]
-		c, err := sshexec.NewClient(n.Host, 0, n.SSHUser)
-		if err != nil {
-			return uninstallReadyMsg{err: err}
+		if install.HasUnfinishedAddNode(cfg.ClusterName) {
+			return uninstallReadyMsg{err: fmt.Errorf("cluster %s has an unfinished add-node: finish it or roll it back first", cfg.ClusterName)}
 		}
-		c.DockerBin, c.DockerHost = n.DockerBin, n.DockerHost
-		return uninstallReadyMsg{client: c, cfg: cfg}
+		nodes, closeAll := install.ConnectNodes(cfg)
+		var lastErr error
+		reachable := 0
+		for _, n := range nodes {
+			if n.Err == nil {
+				reachable++
+			} else {
+				lastErr = n.Err
+			}
+		}
+		if reachable == 0 {
+			closeAll()
+			return uninstallReadyMsg{err: lastErr}
+		}
+		return uninstallReadyMsg{nodes: nodes, close: closeAll, cfg: cfg}
 	}
 }
 
@@ -683,11 +698,11 @@ func (m Model) uninstallView(w int) string {
 	case m.current.Legacy:
 		return style.Dim.Render("The legacy cluster (config.json, installed by the Deno wizard) can't be uninstalled here.\nUse the Deno wizard for it.")
 	case !m.canUninstall():
-		return style.Dim.Render("Only single-node clusters installed by garage-tui can be uninstalled here (Stage A).")
+		return style.Dim.Render("Only clusters installed by garage-tui can be uninstalled here.")
 	case m.uninst == nil && m.uninstBusy:
 		return style.Active.Render("⋯ Connecting …")
 	case m.uninst == nil && m.uninstErr != "":
-		return style.Err.Render("Couldn't connect: " + m.uninstErr)
+		return style.Err.Render("Couldn't start: " + m.uninstErr)
 	case m.uninst == nil:
 		return fmt.Sprintf("Cluster %s on %s.\n\n", m.current.Name, strings.Join(hosts(m.current.Cfg), ", ")) +
 			style.Dim.Render("Press Enter to begin. You'll type the cluster name to confirm before anything is stopped,\nand again before any data is deleted.")

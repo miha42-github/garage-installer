@@ -1,6 +1,7 @@
 package installer
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"garage-tui/internal/config"
 	"garage-tui/internal/install"
 	"garage-tui/internal/nodesetup"
 )
@@ -302,5 +304,17 @@ func TestBackNavigation(t *testing.T) {
 	m = send(t, m, key(tea.KeyEscape))
 	if m.phase != phaseType {
 		t.Errorf("esc from the nodes screen: %v, want the type screen", m.phase)
+	}
+}
+
+// The uninstall confirmation names every node, and says which can't be reached.
+func TestUninstallConfirmNamesBothNodes(t *testing.T) {
+	cfg := &config.GarageClusterFile{ClusterName: "lab", Nodes: []config.Node{{Host: "mac-node-1"}, {Host: "mac-node-2"}}}
+	m := NewUninstall(cfg, []install.UninstallNode{{Node: cfg.Nodes[0]}, {Node: cfg.Nodes[1], Err: errors.New("down")}})
+	body := m.Body(100)
+	for _, want := range []string{"mac-node-1 and mac-node-2", "mac-node-2 can't be reached"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("confirmation lacks %q:\n%s", want, body)
+		}
 	}
 }

@@ -107,7 +107,7 @@ func RunAddNode(ctx context.Context, o AddNodeOptions, in io.Reader, out io.Writ
 	}
 	defer oc.Close()
 	oc.DockerBin, oc.DockerHost = oldNode.DockerBin, oldNode.DockerHost
-	oldFacts := (&Uninstaller{Conn: oc}).facts(oldNode)
+	oldFacts := facts(oldNode, oc)
 	old := &Member{Node: oldNode, Conn: oc, Garage: garage.New(oc), Facts: oldFacts}
 
 	newNode := config.Node{Host: o.Host, SSHUser: o.SSHUser}
@@ -229,7 +229,6 @@ func printAddNodePlan(p func(string, ...any), a *AddNode) {
 	p("The service is DOWN from the stop until the checks pass. Stop applications that write to it first.")
 	p("Garage does not officially support changing replication_factor on an existing cluster.")
 	p("If it goes wrong, --rollback restores the single node as it was when stopped.")
-	p("Until two-node uninstall exists, the result can't be uninstalled with garage-tui.")
 	p("")
 }
 

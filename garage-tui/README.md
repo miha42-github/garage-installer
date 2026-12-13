@@ -193,7 +193,12 @@ typed. **The service is down while it runs.** It changes `replication_factor`
 from 1 to 2, which Garage does not officially support on an existing cluster, so
 it copies the metadata first, moves the old layout aside instead of deleting it,
 and checks that buckets, keys and a test object survived. Rerun the same command
-to resume. Two-node uninstall isn't built yet.
+to resume.
+
+Uninstall, in the TUI or with `uninstall --silent`, works through every node of a
+cluster. A node that can't be reached is left alone and reported; run it again
+once the node is back. The cluster file is moved aside only when every node is
+done.
 
 ## Building for distribution
 

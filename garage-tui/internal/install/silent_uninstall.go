@@ -7,10 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"garage-tui/internal/config"
-	"garage-tui/internal/sshexec"
 )
 
 // UsageError is a refused command line (exit code 2): nothing was touched.
@@ -65,68 +63,42 @@ func RunSilentUninstall(ctx context.Context, o UninstallOptions, out io.Writer) 
 		return err
 	}
 
-	u := &Uninstaller{Cluster: cfg, Log: func(s string) { p("        %s", s) }}
-	n, err := u.node()
-	if err != nil {
-		return err
+	if HasUnfinishedAddNode(o.Cluster) {
+		return fmt.Errorf("cluster %s has an unfinished add-node: finish it, or run `garage-tui add-node --cluster %s --rollback`, then uninstall", o.Cluster, o.Cluster)
 	}
-
-	p("connecting to %s@%s", n.SSHUser, n.Host)
-	client, err := sshexec.NewClient(n.Host, 0, n.SSHUser)
-	if err != nil {
-		return err
+	for _, n := range cfg.Nodes {
+		p("connecting to %s@%s", n.SSHUser, n.Host)
 	}
-	defer client.Close()
-	client.DockerBin, client.DockerHost = n.DockerBin, n.DockerHost
-	u.Conn = client
-
-	exists, err := u.workdirExists(ctx, n.Workdir)
-	if err != nil {
-		return err
-	}
+	nodes, closeAll := ConnectNodes(cfg)
+	defer closeAll()
+	u := &Uninstaller{Cluster: cfg, Nodes: nodes, Log: func(s string) { p("        %s", s) }}
 
 	step := func(i int, title string) { p("  [%d/3] %s", i, title) }
-	fail := func(err error) error {
-		p("        FAILED: %s", err)
-		return errors.New("uninstall stopped; nothing further was changed. Run the same command again to finish")
-	}
-
+	// A node that fails doesn't stop the others; the cluster file stays until
+	// every node is done, so a rerun can finish.
+	var problems []error
 	step(1, "stop and remove the container and image")
-	if exists {
-		if err := u.Stop(ctx); err != nil {
-			return fail(err)
-		}
-	} else {
-		p("        %s is already gone: nothing to stop", n.Workdir)
+	if err := u.Stop(ctx); err != nil {
+		problems = append(problems, err)
 	}
-
 	step(2, "data")
-	switch {
-	case !o.DeleteData:
-		p("        data kept in %s", n.Workdir)
-	case !exists:
-		p("        already deleted")
-	default:
-		if err := u.DeleteData(ctx); err != nil {
-			return fail(err)
+	if !o.DeleteData {
+		for _, n := range cfg.Nodes {
+			p("        data kept in %s on %s", n.Workdir, n.Host)
 		}
+	} else if err := u.DeleteData(ctx); err != nil {
+		problems = append(problems, err)
 	}
-
 	step(3, "archive the cluster file")
+	if len(problems) > 0 {
+		p("        not archived: not every node is done")
+		return errors.New("uninstall isn't finished. Run the same command again once the problem above is fixed")
+	}
 	if _, err := u.Forget(); err != nil {
-		return fail(err)
+		p("        FAILED: %s", err)
+		return errors.New("the nodes are done but the cluster file wasn't archived; run the same command again")
 	}
 	p("")
-	p("Uninstalled cluster %s. Docker, Colima and the %s user were left alone.", o.Cluster, n.SSHUser)
+	p("Uninstalled cluster %s. Docker, Colima and the service user were left alone.", o.Cluster)
 	return nil
-}
-
-// workdirExists reports whether the node's workdir is there. An SSH
-// failure is an error, not "gone".
-func (u *Uninstaller) workdirExists(ctx context.Context, w string) (bool, error) {
-	out, err := run(ctx, u.Conn, checkTimeout, "if [ -d "+sshexec.ShellQuote(w)+" ]; then echo yes; else echo no; fi")
-	if err != nil {
-		return false, fmt.Errorf("checking %s: %s", w, remoteErr(err))
-	}
-	return strings.TrimSpace(out) == "yes", nil
 }

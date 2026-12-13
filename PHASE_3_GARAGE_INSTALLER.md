@@ -486,7 +486,7 @@ The order is fixed (2026-12-13): **grow to two → prove it → tear down → in
 |---|---|---|
 | **C1** | **Grow `mac-node-1` from one node to two** (D12, §16.4). **Done 2026-12-13** with `garage-tui add-node` (§12). No TUI screen yet; the D6 fsync settings are left out until D6 is decided. The "add node" management operation, with survey, backup, preview and typed confirmation, checkpoints and a way back. Includes the D6 fsync settings. | Two healthy nodes, `replication_factor = 2`, existing buckets, keys and objects intact. The S3 endpoint on `mac-node-1` and its keys are unchanged. |
 | **C2** | **Prove both nodes serve the data** (*done 2026-12-13, §12*), then the failure test (§13.4, with your approval; *done 2026-12-13, §12*) | Objects written before C1 read back through each node; an object written through either node reads through the other; reads continue and writes fail with one node down. Results in §12. |
-| **C3** | **Tear the two-node cluster down**, through the TUI and `uninstall --silent` (§7.1). This destroys the data on `mac-node-1`, so it is confirmed again at the time. | Both nodes clean; cluster file archived once; a rerun is a no-op; an unreachable node is reported and the rerun finishes after it returns. |
+| **C3** | **Tear the two-node cluster down**, through the TUI and `uninstall --silent` (§7.1). *Built 2026-12-13; not yet run.* This destroys the data on `mac-node-1`, so it is confirmed again at the time. | Both nodes clean; cluster file archived once; a rerun is a no-op; an unreachable node is reported and the rerun finishes after it returns. |
 | **C4** | **Fresh two-node install at the old version** (v2.1.0, what the legacy cluster runs) (§8) | Healthy at v2.1.0 with test buckets and objects; `garage-tui -cluster <name>` shows both nodes with host stats, and BUCKETS and KEYS work. |
 | **C5** | **Upgrade in place, 2.1.0 → 2.6** (§16.4): the "change version" operation, one node at a time, with backup and health gates | Both nodes on 2.6, objects and keys unchanged, write outage per node timed; a deliberately failed step resumes or rolls back. |
 | **C6** | **Wording and docs** (D5): README, `garage-tui/README.md`, CLAUDE.md, the type screen and install summary use §13's text | A grep for the old wording finds nothing. |
@@ -653,7 +653,8 @@ Garage stopped on `mac-node-2`; everything asked through `mac-node-1`.
 - `unavailable` describes write quorum. Reads still work, so user-facing text must not call the cluster down.
 - After the node was started again, health returned to `healthy` in about 20 s, and writes worked.
 - **Follow-up for Manage:** creating a bucket while a node is down leaves a nameless bucket. garage-tui should refuse to create when not every node is up, or clean up and say what happened.
-- The other direction (stopping `mac-node-1`) was not run.
+- **Reverse direction (`mac-node-1` stopped, everything asked through `mac-node-2`):** an 8 MiB object written through `mac-node-1` read back identically, listing worked, writes failed on quorum, and `mac-node-2`'s S3 port answered from the workstation. Healthy again about 30 s after the restart.
+- **Health can lag.** In the reverse run, `GetClusterHealth` on `mac-node-2` still said `healthy`, 2 of 2 nodes up, 15 s after `mac-node-1` had stopped, while writes were already failing. Cause not investigated. Monitoring must not treat one node's `healthy` as proof that writes work.
 
 
 ---
