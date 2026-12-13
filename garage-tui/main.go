@@ -28,6 +28,8 @@ func main() {
 			os.Exit(runInstall(os.Args[2:]))
 		case "add-node":
 			os.Exit(runAddNode(os.Args[2:]))
+		case "upgrade":
+			os.Exit(runUpgrade(os.Args[2:]))
 		case "uninstall":
 			os.Exit(runUninstall(os.Args[2:]))
 		case "node-setup":
@@ -62,17 +64,25 @@ func usage() {
   garage-tui install --silent --host HOST [--host HOST2] [--user garage] [--cluster NAME]
                      [--workdir ~/garage] [--capacity 100] [--version latest]
                      [--region us-east-1]
-      Install a single node without the TUI. Re-run the same command to resume.
+      Install one node, or two with --host twice, without the TUI. Re-run the same
+      command to resume.
 
   garage-tui uninstall --silent --cluster NAME [--delete-data --confirm NAME]
-  garage-tui add-node --cluster NAME --host HOST [--user garage] [--workdir ~/garage]
-                      [--zone dc2] [--confirm NAME] | --rollback
-                      grow a single-node cluster to two (stops the service meanwhile)
       Stop and remove a cluster installed by garage-tui, without the TUI. The
       data is kept unless you pass both --delete-data and --confirm NAME (the
       cluster name, typed again). The cluster file is archived, not deleted.
       Run it again after a failure to finish. Exit codes: 0 done, 1 failed,
       2 refused (bad flags).
+
+  garage-tui add-node --cluster NAME --host HOST [--user garage] [--workdir ~/garage]
+                      [--zone dc2] [--confirm NAME] | --rollback
+                      grow a single-node cluster to two (stops the service meanwhile)
+
+  garage-tui upgrade --cluster NAME [--version v2.6.0] [--one-node] [--confirm NAME]
+                     | --rollback
+      Move a cluster to a newer Garage release of the same major version, one
+      node at a time. Reads continue on two nodes; writes fail while a node
+      restarts. Run it again to resume.
 
   garage-tui node-setup --os ubuntu|macos --host HOST [--user garage] [--key FILE]
       Print the one-time checklist for preparing a node (the service user,
@@ -177,6 +187,34 @@ func runAddNode(args []string) int {
 		return 2
 	default:
 		fmt.Fprintln(os.Stderr, "garage-tui add-node:", err)
+		return 1
+	}
+}
+
+func runUpgrade(args []string) int {
+	fs := flag.NewFlagSet("upgrade", flag.ContinueOnError)
+	fs.Usage = usage
+	var o install.UpgradeOptions
+	fs.StringVar(&o.Cluster, "cluster", "", "cluster name (~/.garage-installer/clusters/NAME.json)")
+	fs.StringVar(&o.Version, "version", "", "Garage release to move to (default latest)")
+	fs.StringVar(&o.Confirm, "confirm", "", "the cluster name, to proceed without being asked")
+	fs.BoolVar(&o.OneNode, "one-node", false, "stop after upgrading one node")
+	fs.BoolVar(&o.Rollback, "rollback", false, "undo an unfinished upgrade")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	err := install.RunUpgrade(ctx, o, os.Stdin, os.Stdout)
+	var usageErr install.UsageError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &usageErr):
+		fmt.Fprintln(os.Stderr, "garage-tui upgrade:", err)
+		return 2
+	default:
+		fmt.Fprintln(os.Stderr, "garage-tui upgrade:", err)
 		return 1
 	}
 }

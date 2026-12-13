@@ -479,8 +479,8 @@ func (m *Model) startUninstall() tea.Cmd {
 	cfg := m.current.Cfg
 	m.uninstBusy, m.uninstErr = true, ""
 	return func() tea.Msg {
-		if install.HasUnfinishedAddNode(cfg.ClusterName) {
-			return uninstallReadyMsg{err: fmt.Errorf("cluster %s has an unfinished add-node: finish it or roll it back first", cfg.ClusterName)}
+		if op := install.Unfinished(cfg.ClusterName); op != "" {
+			return uninstallReadyMsg{err: fmt.Errorf("cluster %s has an unfinished %s: finish it or roll it back first", cfg.ClusterName, op)}
 		}
 		nodes, closeAll := install.ConnectNodes(cfg)
 		var lastErr error

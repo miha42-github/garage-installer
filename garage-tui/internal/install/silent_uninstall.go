@@ -63,8 +63,8 @@ func RunSilentUninstall(ctx context.Context, o UninstallOptions, out io.Writer) 
 		return err
 	}
 
-	if HasUnfinishedAddNode(o.Cluster) {
-		return fmt.Errorf("cluster %s has an unfinished add-node: finish it, or run `garage-tui add-node --cluster %s --rollback`, then uninstall", o.Cluster, o.Cluster)
+	if op := Unfinished(o.Cluster); op != "" {
+		return fmt.Errorf("cluster %s has an unfinished %s: finish it, or run `garage-tui %s --cluster %s --rollback`, then uninstall", o.Cluster, op, op, o.Cluster)
 	}
 	for _, n := range cfg.Nodes {
 		p("connecting to %s@%s", n.SSHUser, n.Host)

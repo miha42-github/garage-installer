@@ -488,7 +488,7 @@ The order is fixed (2026-12-13): **grow to two → prove it → tear down → in
 | **C2** | **Prove both nodes serve the data** (*done 2026-12-13, §12*), then the failure test (§13.4, with your approval; *done 2026-12-13, §12*) | Objects written before C1 read back through each node; an object written through either node reads through the other; reads continue and writes fail with one node down. Results in §12. |
 | **C3** | **Tear the two-node cluster down**, through the TUI and `uninstall --silent` (§7.1). *Done 2026-12-13: the headless run removed both nodes, data included.* This destroys the data on `mac-node-1`, so it is confirmed again at the time. | Both nodes clean; cluster file archived once; a rerun is a no-op; an unreachable node is reported and the rerun finishes after it returns. |
 | **C4** | **Fresh two-node install at the old version** (v2.1.0, what the legacy cluster runs) (§8). *Built 2026-12-13, TUI and `install --silent`; run on the two Macs from the TUI; healthy, 2 of 2 nodes, 256/256 partitions.* | Healthy at v2.1.0 with test buckets and objects; `garage-tui -cluster <name>` shows both nodes with host stats, and BUCKETS and KEYS work. |
-| **C5** | **Upgrade in place, 2.1.0 → 2.6** (§16.4): the "change version" operation, one node at a time, with backup and health gates | Both nodes on 2.6, objects and keys unchanged, write outage per node timed; a deliberately failed step resumes or rolls back. |
+| **C5** | **Upgrade in place, 2.1.0 → 2.6** (§16.4): the "change version" operation, one node at a time, with backup and health gates. *Done 2026-12-13 with `garage-tui upgrade`, including a rollback of one node (§12). Per-node outage about 10 s.* | Both nodes on 2.6, objects and keys unchanged, write outage per node timed; a deliberately failed step resumes or rolls back. |
 | **C6** | **Wording and docs** (D5): README, `garage-tui/README.md`, CLAUDE.md, the type screen and install summary use §13's text | A grep for the old wording finds nothing. |
 
 **Review point: end of Stage C.** C6 needs no second node and can go any time.
@@ -656,6 +656,13 @@ Garage stopped on `mac-node-2`; everything asked through `mac-node-1`.
 - **Reverse direction (`mac-node-1` stopped, everything asked through `mac-node-2`):** an 8 MiB object written through `mac-node-1` read back identically, listing worked, writes failed on quorum, and `mac-node-2`'s S3 port answered from the workstation. Healthy again about 30 s after the restart.
 - **Health can lag.** In the reverse run, `GetClusterHealth` on `mac-node-2` still said `healthy`, 2 of 2 nodes up, 15 s after `mac-node-1` had stopped, while writes were already failing. Cause not investigated. Monitoring must not treat one node's `healthy` as proof that writes work.
 
+**C5 upgrade, 2.1.0 → 2.6.0, on the mac pair (2026-12-13).**
+- Test data first: 208 objects (186 MiB) in three buckets, including multipart uploads, non-ASCII names and an empty bucket.
+- `--one-node` upgraded `mac-node-1`, `--rollback` returned it to 2.1.0 from its metadata copy, then a full run upgraded both. 11 s and 9 s from stop to healthy.
+- Afterwards all 208 objects matched by checksum, content type and metadata through both nodes, with the key created before the upgrade; bucket, object and key counts unchanged; resync queue empty, no resync errors.
+- Error lines on the first upgraded node all date from the moment the second was stopped (a table sync lost its peer).
+- Not measured: how long writes fail during each restart, and the objects were not re-read between the rollback and the second run.
+
 
 ---
 
@@ -787,7 +794,8 @@ From Garage's documentation (configuration reference and upgrade guide, read 202
 - **Way back:** stop both, restore node 1's `garage.toml` and `cluster_layout`, start node 1 alone, clear node 2. Only clean if nothing was written after step 6, so writes stay stopped until C2's reads pass.
 
 **Version change, 2.1.0 → 2.6 (C5, D2).** A **minor** upgrade (the first non-zero version number doesn't change), so no migration step and no cluster shutdown: run `garage repair --all-nodes --yes tables`, take the snapshot, then stop, replace and restart one node at a time. With two nodes, writes fail while either one is down. Read the release notes from 2.2 to 2.6 before D2.
-- **Rollback:** don't assume an older binary can read metadata a newer one has written. Restore the snapshot.
+- **Rollback:** restore the metadata copy. The v2.5.0 release notes say a node, once upgraded, must not be downgraded; nodes on different v2.x releases can run together. So `garage-tui upgrade` copies each node's `meta/` while it is stopped, just before its image changes, and restores that copy.
+- **Release notes, 2.2 to 2.6 (read 2026-12-13):** 2.5.0 also restricts the bucket lifecycle calls to keys with owner permission (check the legacy cluster's clients before D2), and recommends a new optional `public_endpoint` setting.
 
 **Still open**
 - **Going from 2 to 3 nodes (D4).** Adding a node is a normal layout change if `replication_factor` stays 2: capacity spreads over three nodes, two copies each, and §13's three-node numbers **do not** apply. Getting three copies means the same unsupported procedure as C1, on real data, with a full stop. **Your decision before D4**, with C1's experience in hand. The third option is a new three-node cluster and a copy of the data.

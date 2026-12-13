@@ -92,11 +92,17 @@ func (u *Uninstaller) each(f func(n config.Node, conn Runner, logf func(string, 
 	return nil
 }
 
-// HasUnfinishedAddNode reports a checkpoint left by add-node. Uninstalling
-// then could leave the joining node's Garage behind.
-func HasUnfinishedAddNode(cluster string) bool {
-	s, err := LoadAddNodeState(cluster)
-	return err == nil && s != nil
+// Unfinished names the change to a cluster that was interrupted, "add-node" or
+// "upgrade", or "" if there is none. Another change, or an uninstall, has to
+// wait until it is finished or rolled back.
+func Unfinished(cluster string) string {
+	if s, err := LoadAddNodeState(cluster); err == nil && s != nil {
+		return "add-node"
+	}
+	if s, err := LoadUpgradeState(cluster); err == nil && s != nil {
+		return "upgrade"
+	}
+	return ""
 }
 
 func facts(n config.Node, conn Runner) *Facts {

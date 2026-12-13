@@ -192,6 +192,24 @@ garage-tui install --silent --host NODE1 --host NODE2 --capacity 10 [--version v
 Both nodes must pass the checks before anything is written. Each gets its own
 zone, so every object has a copy on both. Three nodes can't be installed yet.
 
+### Upgrading Garage
+
+```bash
+garage-tui upgrade --cluster NAME [--version v2.6.0] [--one-node]
+```
+
+Moves a garage-tui cluster to a newer release of the same major version, one
+node at a time: pull, record the contents and write a test object, sync tables,
+then for each node stop, copy its metadata, change the image tag, start, and
+wait until it is healthy and serves the test object. It shows the plan and asks
+for the cluster's name first. No TUI screen yet.
+
+- On two nodes, reads continue and **writes fail while a node restarts**.
+- Run the same command again to resume. `--one-node` stops after one node.
+- Garage 2.5 and later can't be downgraded in place. `--rollback` restores each
+  upgraded node's metadata copy, only while the upgrade is unfinished. If every
+  node was upgraded, writes made since are lost.
+
 ### Growing one node to two
 
 ```bash

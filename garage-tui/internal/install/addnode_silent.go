@@ -65,6 +65,9 @@ func RunAddNode(ctx context.Context, o AddNodeOptions, in io.Reader, out io.Writ
 	if err != nil {
 		return err
 	}
+	if Unfinished(o.Cluster) == "upgrade" {
+		return UsageError{"an upgrade of " + o.Cluster + " is unfinished; finish it, or roll it back, first"}
+	}
 	if o.Rollback && st == nil {
 		return UsageError{"there is no unfinished add-node for " + o.Cluster + " to roll back"}
 	}
