@@ -688,6 +688,14 @@ Garage stopped on `mac-node-2`; everything asked through `mac-node-1`.
 
 **Decision (2026-12-13): three copies on three nodes** (`replication_factor = 3`), so reads and writes keep working with any one node down. It needs the unsupported replication-factor change and a full stop (§16.4); rehearse it on the mac pair plus a third node first, or on the trial cluster of D3.
 
+**`add-node` handles two nodes to three (built 2026-12-13, not yet run).** Every existing node is stopped, its metadata copied, its layout moved aside and its `replication_factor` raised; then the new node joins and a three-zone layout is applied. It refuses unless the cluster is healthy and the existing copies already match. Adopted clusters are handled: the new node gets the existing compose file under its own user, and its volumes are checked to resolve inside its workdir before anything stops.
+
+**Rehearsal 1 (mac pair + legacy-node-3, 2 → 3, 2026-12-13).** Succeeded: 208/208 test objects matched by checksum through each of the three nodes. The copy waited about 10 minutes before starting: Garage delays a fetch by 2 × `rpc_timeout`. Fixed since: the joining node gets `rpc_timeout_msec = 30000` until it has caught up. Also added: every key's write permission is removed for the run, so clients can't change what the final check compares. `upgrade` has the same exposure to writes during its check and doesn't do this yet.
+
+**Rehearsal 2 (same nodes, 2026-12-13), with both fixes.** The finished run was undone with `--rollback` (checkpoint rebuilt from the nodes' backups), rerun, interrupted during the copy and resumed. While paused: 208/208 objects read and uploads and deletes refused (AccessDenied) through every node. The fetch began about 60 s after the new node started. Afterwards writes worked again, 208/208 matched and the short timeout was gone. After rehearsal 1, with each node stopped in turn, the other two read all 208 objects and took writes, and the stopped node served those writes on return.
+
+**Goal: command line and TUI parity.** Every operation should be available both ways. Today `add-node`, `upgrade` and `adopt` are command line only; their TUI screens follow once the steps are proven.
+
 
 ---
 

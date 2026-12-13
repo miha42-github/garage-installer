@@ -223,19 +223,32 @@ for the cluster's name first. No TUI screen yet.
   upgraded node's metadata copy, only while the upgrade is unfinished. If every
   node was upgraded, writes made since are lost.
 
-### Growing one node to two
+### Adding a node
 
 ```bash
-garage-tui add-node --cluster NAME --host NEW_HOST [--user garage]
+garage-tui add-node --cluster NAME --host NEW_HOST [--user USER] [--workdir DIR]
 garage-tui add-node --cluster NAME --rollback     # undo an unfinished run
 ```
 
-It reads both nodes, shows what will change and waits for the cluster name to be
-typed. **The service is down while it runs.** It changes `replication_factor`
-from 1 to 2, which Garage does not officially support on an existing cluster, so
-it copies the metadata first, moves the old layout aside instead of deleting it,
-and checks that buckets, keys and a test object survived. Rerun the same command
-to resume.
+Grows a cluster from one node to two, or two to three, keeping a copy of the data
+on every node. Prepare the new node first (`node-setup`). It reads every node,
+shows what will change and waits for the cluster name to be typed. No TUI screen
+yet.
+
+**The service is down while it runs.** It raises `replication_factor`, which
+Garage does not officially support on an existing cluster, so it stops every
+node, copies each one's metadata, moves the old layout aside instead of deleting
+it, and checks that buckets, keys and a test object survived. Rerun the same
+command to resume. `--rollback` works only while a run is unfinished.
+
+Writes are refused for the whole run: every access key loses write permission
+and gets it back once the checks pass, or on rollback. Reads work except while
+the nodes are stopped. The new node gets a short `rpc_timeout_msec` while it
+joins, so it fetches its copy after about a minute instead of ten.
+
+With three nodes, reads and writes continue with any one node down. For an
+adopted cluster the new node gets a copy of the existing compose file, so it
+must be Linux if that file uses host networking.
 
 Uninstall, in the TUI or with `uninstall --silent`, works through every node of a
 cluster. A node that can't be reached is left alone and reported; run it again

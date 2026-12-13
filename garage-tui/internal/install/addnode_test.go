@@ -131,12 +131,12 @@ func TestInventoryDiff(t *testing.T) {
 	}
 }
 
-func TestTwoNodeFile(t *testing.T) {
+func TestGrownFile(t *testing.T) {
 	before := &config.GarageClusterFile{ClusterName: "c", DeploymentType: "single",
 		Nodes:   []config.Node{{Name: "c", Host: "mac-node-1", SSHUser: "garage", Workdir: "/Users/garage/garage"}},
 		Cluster: config.Cluster{RPCSecret: "s", ReplicationFactor: 1}}
-	s := &AddNodeState{New: config.Node{Host: "mac-node-2", SSHUser: "garage"}, Region: "us-east-1", Version: "v2.6.0"}
-	got := TwoNodeFile(before, s)
+	s := &AddNodeState{New: config.Node{Host: "mac-node-2", SSHUser: "garage"}, Peers: []ExistingNode{{ID: "a"}}, Region: "us-east-1", Version: "v2.6.0"}
+	got := GrownFile(before, s)
 	if got.DeploymentType != "dual" || len(got.Nodes) != 2 || got.Cluster.ReplicationFactor != 2 || got.Cluster.Region != "us-east-1" || got.Cluster.RPCSecret != "s" {
 		t.Errorf("got %+v", got)
 	}
@@ -148,8 +148,13 @@ func TestTwoNodeFile(t *testing.T) {
 		t.Error("the original was modified")
 	}
 	// Running "record" again doesn't add a third node.
-	if again := TwoNodeFile(got, s); len(again.Nodes) != 2 {
+	if again := GrownFile(got, s); len(again.Nodes) != 2 {
 		t.Errorf("a rerun gives %d nodes", len(again.Nodes))
+	}
+	third := &AddNodeState{New: config.Node{Host: "linux-node", SSHUser: "garage"}, Peers: []ExistingNode{{ID: "a"}, {ID: "b"}}, Version: "v2.6.0"}
+	three := GrownFile(got, third)
+	if three.DeploymentType != "triple" || len(three.Nodes) != 3 || three.Cluster.ReplicationFactor != 3 || three.Nodes[2].Name != "linux-node" {
+		t.Errorf("two to three: %+v", three)
 	}
 }
 
@@ -158,7 +163,8 @@ func TestAddNodeRefusals(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	one := &config.GarageClusterFile{ClusterName: "one", Nodes: []config.Node{{Name: "one", Host: "mac-node-1", SSHUser: "garage", Workdir: "/Users/garage/garage"}}}
 	two := &config.GarageClusterFile{ClusterName: "two", Nodes: []config.Node{one.Nodes[0], {Name: "n2", Host: "mac-node-2", SSHUser: "garage"}}}
-	for _, c := range []*config.GarageClusterFile{one, two} {
+	three := &config.GarageClusterFile{ClusterName: "three", Nodes: []config.Node{one.Nodes[0], two.Nodes[1], {Name: "n3", Host: "mac-node-3", SSHUser: "garage"}}}
+	for _, c := range []*config.GarageClusterFile{one, two, three} {
 		if _, err := config.SaveNew(c); err != nil {
 			t.Fatal(err)
 		}
@@ -168,7 +174,8 @@ func TestAddNodeRefusals(t *testing.T) {
 		"legacy":              {Cluster: "legacy", Host: "mac-node-2"},
 		"no host":             {Cluster: "one"},
 		"same machine":        {Cluster: "one", Host: "MAC-NODE-1"},
-		"already two":         {Cluster: "two", Host: "mac-node-3"},
+		"already three":       {Cluster: "three", Host: "linux-node"},
+		"no workdir":          {Cluster: "two", Host: "mac-node-3"},
 		"nothing to rollback": {Cluster: "one", Rollback: true},
 	} {
 		err := RunAddNode(context.Background(), o, strings.NewReader(""), io.Discard)
@@ -198,17 +205,6 @@ func TestParseNodeID(t *testing.T) {
 		if _, err := ParseNodeID(bad); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
-	}
-}
-
-func TestRedoIfSameID(t *testing.T) {
-	s := &AddNodeState{OldID: "a", NewID: "a", Done: map[string]bool{"stop": true, "backup": true, "start": true, "connect": true}}
-	if !s.redoIfSameID() || s.NewID != "" || s.Done["start"] || s.Done["connect"] || !s.Done["backup"] || !s.Done["stop"] {
-		t.Errorf("got %+v", s)
-	}
-	ok := &AddNodeState{OldID: "a", NewID: "b", Done: map[string]bool{"start": true}}
-	if ok.redoIfSameID() || !ok.Done["start"] {
-		t.Error("a good checkpoint was changed")
 	}
 }
 
@@ -264,5 +260,62 @@ func TestCheckHosts(t *testing.T) {
 		if err := CheckHosts(bad); err == nil {
 			t.Errorf("%v accepted", bad)
 		}
+	}
+}
+
+// The joining node gets every existing node as a peer.
+func TestThirdNodeToml(t *testing.T) {
+	got := NewNodeToml(singleToml(), 3, "192.0.2.3:3901", "aa@192.0.2.1:3901", "bb@192.0.2.2:3901")
+	for _, want := range []string{"replication_factor = 3", "bootstrap_peers = [\n  \"aa@192.0.2.1:3901\",\n  \"bb@192.0.2.2:3901\"\n]"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("lacks %q:\n%s", want, got)
+		}
+	}
+	// A file garage-tui didn't write is only read for an adopted cluster.
+	theirs := strings.ReplaceAll(singleToml(), generatedMarker, "written by hand")
+	if _, err := parseToml(theirs); err != nil {
+		t.Errorf("parseToml: %v", err)
+	}
+}
+
+func TestCopiedComposeAndVolumes(t *testing.T) {
+	theirs := "services:\n  garage:\n    network_mode: host\n    user: \"1002:1002\"\n    volumes:\n      - $HOME/storage/garage/meta:/var/lib/garage/meta\n"
+	got := CopiedCompose(theirs, 1005, 1006)
+	if want := strings.Replace(theirs, "1002:1002", "1005:1006", 1); got != want {
+		t.Errorf("more than the user changed:\n%s", got)
+	}
+	cfg := func(data string) []byte {
+		return []byte(`{"services":{"garage":{"volumes":[{"source":"/w/garage.toml","target":"/etc/garage.toml"},{"source":"/w/meta","target":"/var/lib/garage/meta"},{"source":"` + data + `","target":"/var/lib/garage/data"}]}}}`)
+	}
+	if err := VolumesInWorkdir(cfg("/w/data"), "/w"); err != nil {
+		t.Errorf("matching: %v", err)
+	}
+	if err := VolumesInWorkdir(cfg("/elsewhere/data"), "/w"); err == nil {
+		t.Error("data outside the workdir was accepted")
+	}
+}
+
+func TestNextZone(t *testing.T) {
+	for want, used := range map[string][]string{"dc2": {"dc1"}, "dc3": {"dc1", "dc2"}, "zone3": {"zone1", "zone2"}, "dc4": {"dc3", "dc2"}} {
+		if got := NextZone(used); got != want {
+			t.Errorf("NextZone(%v) = %s, want %s", used, got, want)
+		}
+	}
+}
+
+func TestShortenTimeout(t *testing.T) {
+	toml := singleToml()
+	short := ShortenTimeout(toml)
+	line, section := strings.Index(short, "rpc_timeout_msec"), strings.Index(short, "\n[")
+	if line < 0 || line > section {
+		t.Fatalf("the timeout isn't a top-level key:\n%s", short)
+	}
+	if ShortenTimeout(short) != short || RestoreTimeout(short) != toml {
+		t.Error("adding twice or removing didn't give the original back")
+	}
+	// Someone's own setting is neither duplicated nor removed.
+	own := "rpc_timeout_msec = 60000\n" + toml
+	if ShortenTimeout(own) != own || RestoreTimeout(own) != own {
+		t.Error("an existing timeout was changed")
 	}
 }

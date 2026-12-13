@@ -35,26 +35,44 @@ import (
 // AddNodeState is the checkpoint of one add-node run, in
 // ~/.garage-installer/state/<cluster>.addnode.json (0600).
 type AddNodeState struct {
-	Cluster   string      `json:"cluster"`
-	New       config.Node `json:"newNode"`
-	NewFacts  Facts       `json:"newFacts"`
-	NewAddr   string      `json:"newRpcAddr"`
-	OldAddr   string      `json:"oldRpcAddr"`
-	OldID     string      `json:"oldNodeId"`
-	NewID     string      `json:"newNodeId,omitempty"`
-	OldZone   string      `json:"oldZone"`
-	NewZone   string      `json:"newZone"`
-	Capacity  int64       `json:"capacityBytes"`
-	Version   string      `json:"garageVersion"`
-	Region    string      `json:"region"`
-	Stamp     string      `json:"stamp"`
-	Inventory *Inventory  `json:"inventoryBefore,omitempty"`
+	Cluster  string      `json:"cluster"`
+	New      config.Node `json:"newNode"`
+	NewFacts Facts       `json:"newFacts"`
+	NewAddr  string      `json:"newRpcAddr"`
+	NewID    string      `json:"newNodeId,omitempty"`
+	NewZone  string      `json:"newZone"`
+	// Peers are the nodes that were there before, in cluster-file order.
+	Peers     []ExistingNode `json:"existingNodes"`
+	Capacity  int64          `json:"capacityBytes"`
+	Version   string         `json:"garageVersion"`
+	Region    string         `json:"region"`
+	Stamp     string         `json:"stamp"`
+	Inventory *Inventory     `json:"inventoryBefore,omitempty"`
 	// Canary is a throwaway bucket holding one object written before the
 	// change, to prove old data reads back through both nodes. Its key is
 	// deleted afterwards.
-	Canary    *Canary         `json:"canary,omitempty"`
+	Canary *Canary `json:"canary,omitempty"`
+	// Frozen are the write permissions taken away for the run, to give back.
+	Frozen    []WriteGrant    `json:"frozenWrites,omitempty"`
 	Done      map[string]bool `json:"done"`
 	StartedAt time.Time       `json:"startedAt"`
+}
+
+// ExistingNode is what an existing node had before the change.
+type ExistingNode struct {
+	ID       string `json:"nodeId"`
+	Addr     string `json:"rpcAddr"`
+	Zone     string `json:"zone"`
+	Capacity int64  `json:"capacityBytes"`
+}
+
+// Replicas is the copy count, and node count, once the node has joined.
+func (s *AddNodeState) Replicas() int { return len(s.Peers) + 1 }
+
+// WriteGrant is one key's write permission on one bucket.
+type WriteGrant struct {
+	BucketID string `json:"bucketId"`
+	KeyID    string `json:"accessKeyId"`
 }
 
 // Canary is the test object written before the change.
@@ -189,20 +207,6 @@ func (s *AddNodeState) clusterBackupPath() (string, error) {
 	return filepath.Join(base, "backups", s.Cluster+".before-add-node-"+s.Stamp+".json"), nil
 }
 
-// redoIfSameID repairs a checkpoint written by a build that could record
-// the running node's ID as the new node's too: the steps that used it are
-// run again. They are all safe to repeat.
-func (s *AddNodeState) redoIfSameID() bool {
-	if s.NewID == "" || s.NewID != s.OldID {
-		return false
-	}
-	s.NewID = ""
-	for _, step := range []string{"start", "connect", "layout"} {
-		delete(s.Done, step)
-	}
-	return true
-}
-
 // Member is one node the operation talks to.
 type Member struct {
 	Node   config.Node
@@ -265,13 +269,16 @@ func sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// AddNode runs the operation against the two nodes.
+// AddNode runs the operation against the existing nodes and the new one.
 type AddNode struct {
-	Cluster  *config.GarageClusterFile
-	State    *AddNodeState
-	Old, New *Member
-	Log      func(string)
+	Cluster *config.GarageClusterFile
+	State   *AddNodeState
+	Old     []*Member
+	New     *Member
+	Log     func(string)
 }
+
+func (a *AddNode) all() []*Member { return append(append([]*Member{}, a.Old...), a.New) }
 
 func (a *AddNode) logf(format string, args ...any) {
 	if a.Log != nil {
@@ -280,19 +287,23 @@ func (a *AddNode) logf(format string, args ...any) {
 }
 
 // Steps returns the steps in order. Everything before "stop" leaves the
-// running cluster serving; from "stop" it is down until "verify" passes.
+// running cluster serving; from "stop" it is down until it is started again,
+// and unproven until "verify" passes.
 func (a *AddNode) Steps() []AddNodeStep {
 	return []AddNodeStep{
 		{"prepare", "Write the new node's files and pull the image", a.prepare},
+		{"freeze", "Refuse writes: take write permission from every key", a.freeze},
 		{"canary", "Write a test object to read back afterwards", a.canary},
-		{"stop", "Stop the running node (the service goes down here)", a.stop},
-		{"backup", "Copy the node's metadata and config files", a.backup},
-		{"reconfigure", "Move the old layout aside and set replication_factor = 2", a.reconfigure},
-		{"start", "Start both nodes", a.start},
-		{"connect", "Connect the two nodes", a.connect},
+		{"stop", "Stop the running nodes (the service goes down here)", a.stop},
+		{"backup", "Copy each node's metadata and config files", a.backup},
+		{"reconfigure", fmt.Sprintf("Move the old layout aside and set replication_factor = %d", a.State.Replicas()), a.reconfigure},
+		{"start", "Start every node", a.start},
+		{"connect", "Connect the new node", a.connect},
 		{"layout", "Assign the new storage layout", a.layout},
 		{"sync", "Copy the data to the new node", a.sync},
-		{"verify", "Check nothing changed and both nodes serve the data", a.verify},
+		{"verify", "Check nothing changed and every node serves the data", a.verify},
+		{"settle", "Give the new node the normal request timeout again", a.settle},
+		{"unfreeze", "Allow writes again", a.unfreeze},
 		{"record", "Update the cluster config file", a.record},
 	}
 }
@@ -319,11 +330,9 @@ func (st AddNodeStep) Run(ctx context.Context, a *AddNode) error {
 // prepare reads the running node's files each time it is needed, so the
 // secrets are never stored in the checkpoint.
 func (a *AddNode) prepare(ctx context.Context) error {
-	toml, err := a.Old.cat(ctx, "garage.toml")
+	first := a.Old[0]
+	toml, err := first.cat(ctx, "garage.toml")
 	if err != nil {
-		return err
-	}
-	if _, err := ParseNodeToml(toml); err != nil {
 		return err
 	}
 	w := a.New.Facts.Workdir
@@ -332,19 +341,67 @@ func (a *AddNode) prepare(ctx context.Context) error {
 		q(a.New.file("data")), q(a.New.file("meta")), q(w), q(a.New.file("data")), q(a.New.file("meta")))); err != nil {
 		return err
 	}
-	newToml := NewNodeToml(toml, 2, a.State.NewAddr, a.State.OldID+"@"+a.State.OldAddr)
+	var peers []string
+	for _, p := range a.State.Peers {
+		peers = append(peers, p.ID+"@"+p.Addr)
+	}
+	newToml := ShortenTimeout(NewNodeToml(toml, a.State.Replicas(), a.State.NewAddr, peers...))
 	e := &Engine{Conn: a.New.Conn}
 	if err := e.writeFile(ctx, a.New.file("garage.toml"), newToml); err != nil {
 		return err
 	}
 	f := a.New.Facts
 	compose := Compose(ComposeInput{GarageVersion: a.State.Version, DockerKind: f.DockerKind, UID: f.Identity.UID, GID: f.Identity.GID, Hostname: a.State.New.Host})
+	if a.Cluster.AdoptedFrom != "" {
+		theirs, err := first.cat(ctx, "docker-compose.yml")
+		if err != nil {
+			return err
+		}
+		compose = CopiedCompose(theirs, f.Identity.UID, f.Identity.GID)
+	}
 	if err := e.writeFile(ctx, a.New.file("docker-compose.yml"), compose); err != nil {
 		return err
+	}
+	// Checked while the cluster is still serving: a compose file copied from
+	// another node must not put this one's data somewhere else.
+	resolved, err := a.New.exec(ctx, time.Minute, f.composeCmd("config --format json"))
+	if err != nil {
+		return err
+	}
+	if err := VolumesInWorkdir([]byte(resolved), w); err != nil {
+		return fmt.Errorf("%s: %w", a.New.Node.Host, err)
 	}
 	a.logf("wrote %s on %s; pulling %s:%s", w, a.New.Node.Host, Image, a.State.Version)
 	_, err = a.New.exec(ctx, 15*time.Minute, f.composeCmd("pull --quiet"))
 	return err
+}
+
+// VolumesInWorkdir checks that the garage service in `docker compose config
+// --format json` mounts its config, metadata and data from workdir.
+func VolumesInWorkdir(configJSON []byte, workdir string) error {
+	var file struct {
+		Services map[string]struct {
+			Volumes []struct{ Source, Target string }
+		}
+	}
+	if err := json.Unmarshal(configJSON, &file); err != nil {
+		return fmt.Errorf("reading the compose file: %w", err)
+	}
+	want := map[string]string{
+		"/etc/garage.toml":     path.Join(workdir, "garage.toml"),
+		"/var/lib/garage/meta": path.Join(workdir, "meta"),
+		"/var/lib/garage/data": path.Join(workdir, "data"),
+	}
+	got := file.Services["garage"].Volumes
+	if len(got) != len(want) {
+		return fmt.Errorf("the compose file has %d volumes, expected %d", len(got), len(want))
+	}
+	for _, v := range got {
+		if want[v.Target] == "" || path.Clean(v.Source) != want[v.Target] {
+			return fmt.Errorf("the compose file mounts %s from %q, not from %s: use --workdir to match it", v.Target, v.Source, workdir)
+		}
+	}
+	return nil
 }
 
 const canaryObject = "add-node-canary.txt"
@@ -368,7 +425,7 @@ func (a *AddNode) canary(ctx context.Context) error {
 	// Taken again here, as late as possible but before the canary exists, so
 	// the canary isn't in it.
 	if a.State.Canary == nil {
-		inv, err := TakeInventory(ctx, a.Old.Garage)
+		inv, err := TakeInventory(ctx, a.Old[0].Garage)
 		if err != nil {
 			return err
 		}
@@ -377,7 +434,7 @@ func (a *AddNode) canary(ctx context.Context) error {
 			return err
 		}
 	}
-	g := a.Old.Garage
+	g := a.Old[0].Garage
 	if a.State.Canary == nil {
 		name := "garage-tui-canary-" + strings.ToLower(a.State.Stamp)
 		b, err := g.CreateBucket(ctx, name)
@@ -398,7 +455,7 @@ func (a *AddNode) canary(ctx context.Context) error {
 	if err := g.AllowBucketKey(ctx, c.BucketID, c.KeyID, garage.BucketKeyPermission{Read: true, Write: true}); err != nil {
 		return fmt.Errorf("grant canary key: %w", err)
 	}
-	s3, err := s3Client(a.Old.Conn, a.State.Region, c.KeyID, c.Secret)
+	s3, err := s3Client(a.Old[0].Conn, a.State.Region, c.KeyID, c.Secret)
 	if err != nil {
 		return err
 	}
@@ -444,16 +501,119 @@ func TakeInventory(ctx context.Context, g *garage.Client) (Inventory, error) {
 	return inv, nil
 }
 
-func (a *AddNode) stop(ctx context.Context) error {
-	_, err := a.Old.exec(ctx, 3*time.Minute, a.Old.Facts.composeCmd("stop"))
-	if err == nil {
-		a.logf("%s stopped", a.Old.Node.Host)
+// freeze makes the cluster read-only for S3 clients, so that what verify
+// compares can't change under it: Garage has no switch for that, so every
+// key's write permission is removed and recorded.
+func (a *AddNode) freeze(ctx context.Context) error {
+	// A run resumed from before this step existed has already stopped the
+	// nodes; there is nothing to freeze then.
+	if a.State.Done["stop"] {
+		return nil
 	}
-	return err
+	g := a.Old[0].Garage
+	if a.State.Frozen == nil {
+		buckets, err := g.ListBuckets(ctx)
+		if err != nil {
+			return err
+		}
+		grants := []WriteGrant{}
+		for _, b := range buckets {
+			info, err := g.GetBucketInfo(ctx, b.ID)
+			if err != nil {
+				return err
+			}
+			for _, k := range info.Keys {
+				if k.Permissions.Write {
+					grants = append(grants, WriteGrant{BucketID: b.ID, KeyID: k.AccessKeyID})
+				}
+			}
+		}
+		// Saved before anything is removed, so it can always be given back.
+		a.State.Frozen = grants
+		if err := a.State.Save(); err != nil {
+			return err
+		}
+	}
+	for _, w := range a.State.Frozen {
+		if err := g.DenyBucketKey(ctx, w.BucketID, w.KeyID, garage.BucketKeyPermission{Write: true}); err != nil {
+			return fmt.Errorf("removing write permission: %w", err)
+		}
+	}
+	a.logf("%d write permission(s) removed; reads carry on", len(a.State.Frozen))
+	return nil
 }
 
-func (a *AddNode) backupDir() string {
-	return a.Old.file(path.Join("backups", "add-node-"+a.State.Stamp))
+// unfreeze gives back what freeze removed. The cluster may only just have
+// started, so each grant is retried for a while.
+func (a *AddNode) unfreeze(ctx context.Context) error {
+	g := a.Old[0].Garage
+	for _, w := range a.State.Frozen {
+		var err error
+		for attempt := 0; attempt < 10; attempt++ {
+			if err = g.AllowBucketKey(ctx, w.BucketID, w.KeyID, garage.BucketKeyPermission{Write: true}); err == nil {
+				break
+			}
+			if serr := sleep(ctx, 3*time.Second); serr != nil {
+				return serr
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("giving key %s write permission on bucket %.16s back: %w", w.KeyID, w.BucketID, err)
+		}
+	}
+	a.logf("%d write permission(s) given back", len(a.State.Frozen))
+	return nil
+}
+
+// settle removes the short timeout from the new node and restarts it.
+func (a *AddNode) settle(ctx context.Context) error {
+	toml, err := a.New.cat(ctx, "garage.toml")
+	if err != nil {
+		return err
+	}
+	normal := RestoreTimeout(toml)
+	if normal == toml {
+		return nil
+	}
+	e := &Engine{Conn: a.New.Conn}
+	if err := e.writeFile(ctx, a.New.file("garage.toml"), normal); err != nil {
+		return err
+	}
+	for _, cmd := range []string{"stop", "up -d"} {
+		if _, err := a.New.exec(ctx, 3*time.Minute, a.New.Facts.composeCmd(cmd)); err != nil {
+			return err
+		}
+	}
+	if _, err := a.New.waitSelf(ctx); err != nil {
+		return err
+	}
+	n := a.State.Replicas()
+	deadline := time.Now().Add(90 * time.Second)
+	for time.Now().Before(deadline) {
+		h, err := a.Old[0].Garage.GetClusterHealth(ctx)
+		if err == nil && h.Status == "healthy" && h.StorageNodesUp == n {
+			a.logf("%s restarted; cluster healthy, %d nodes", a.New.Node.Host, n)
+			return nil
+		}
+		if err := sleep(ctx, 2*time.Second); err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("the cluster didn't return to healthy after restarting %s", a.New.Node.Host)
+}
+
+func (a *AddNode) stop(ctx context.Context) error {
+	for _, m := range a.Old {
+		if _, err := m.exec(ctx, 3*time.Minute, m.Facts.composeCmd("stop")); err != nil {
+			return err
+		}
+		a.logf("%s stopped", m.Node.Host)
+	}
+	return nil
+}
+
+func (a *AddNode) backupDir(m *Member) string {
+	return m.file(path.Join("backups", "add-node-"+a.State.Stamp))
 }
 
 // backup copies meta/ while Garage is stopped, so the database copy is
@@ -461,84 +621,100 @@ func (a *AddNode) backupDir() string {
 // here deletes them.
 func (a *AddNode) backup(ctx context.Context) error {
 	q := sshexec.ShellQuote
-	d := a.backupDir()
-	// A half-made copy from an interrupted run is replaced.
-	cmd := fmt.Sprintf("umask 077 && mkdir -p %s && rm -rf %s && cp -Rp %s %s && cp -p %s %s %s/ && test -f %s",
-		q(d), q(path.Join(d, "meta")),
-		q(a.Old.file("meta")), q(path.Join(d, "meta")),
-		q(a.Old.file("garage.toml")), q(a.Old.file("docker-compose.yml")), q(d),
-		q(path.Join(d, "meta", "cluster_layout")))
-	if _, err := a.Old.exec(ctx, 10*time.Minute, cmd); err != nil {
-		return fmt.Errorf("backup failed: %w", err)
+	for _, m := range a.Old {
+		d := a.backupDir(m)
+		// A half-made copy from an interrupted run is replaced.
+		cmd := fmt.Sprintf("umask 077 && mkdir -p %s && rm -rf %s && cp -Rp %s %s && cp -p %s %s %s/ && test -f %s",
+			q(d), q(path.Join(d, "meta")),
+			q(m.file("meta")), q(path.Join(d, "meta")),
+			q(m.file("garage.toml")), q(m.file("docker-compose.yml")), q(d),
+			q(path.Join(d, "meta", "cluster_layout")))
+		if _, err := m.exec(ctx, 10*time.Minute, cmd); err != nil {
+			return fmt.Errorf("backup failed: %w", err)
+		}
+		a.logf("copied to %s on %s", d, m.Node.Host)
 	}
-	a.logf("copied to %s on %s", d, a.Old.Node.Host)
 	return nil
 }
 
+// reconfigure changes every existing node: replication_factor must be the
+// same everywhere, and each keeps its own layout file aside.
 func (a *AddNode) reconfigure(ctx context.Context) error {
 	q := sshexec.ShellQuote
-	layout := a.Old.file("meta/cluster_layout")
-	aside := layout + ".rf1-" + a.State.Stamp
-	if _, err := a.Old.exec(ctx, checkTimeout, fmt.Sprintf("if [ -f %s ] && [ ! -f %s ]; then mv %s %s; fi", q(layout), q(aside), q(layout), q(aside))); err != nil {
-		return err
-	}
-	toml, err := a.Old.cat(ctx, "garage.toml")
-	if err != nil {
-		return err
-	}
-	c, err := ParseNodeToml(toml)
-	if err != nil {
-		return err
-	}
-	if c.ReplicationFactor != 2 {
-		e := &Engine{Conn: a.Old.Conn}
-		if err := e.writeFile(ctx, a.Old.file("garage.toml"), SetReplicationFactor(toml, 2)); err != nil {
+	rf := a.State.Replicas()
+	for _, m := range a.Old {
+		layout := m.file("meta/cluster_layout")
+		aside := fmt.Sprintf("%s.rf%d-%s", layout, rf-1, a.State.Stamp)
+		if _, err := m.exec(ctx, checkTimeout, fmt.Sprintf("if [ -f %s ] && [ ! -f %s ]; then mv %s %s; fi", q(layout), q(aside), q(layout), q(aside))); err != nil {
 			return err
 		}
+		toml, err := m.cat(ctx, "garage.toml")
+		if err != nil {
+			return err
+		}
+		c, err := parseToml(toml)
+		if err != nil {
+			return fmt.Errorf("%s: %w", m.Node.Host, err)
+		}
+		if c.ReplicationFactor != rf {
+			if err := rewriteFile(ctx, m.Conn, m.file("garage.toml"), SetReplicationFactor(toml, rf)); err != nil {
+				return err
+			}
+		}
+		a.logf("%s: layout kept as %s; replication_factor = %d", m.Node.Host, path.Base(aside), rf)
 	}
-	a.logf("layout kept as %s; replication_factor = 2", path.Base(aside))
 	return nil
 }
 
 func (a *AddNode) start(ctx context.Context) error {
-	for _, m := range []*Member{a.Old, a.New} {
+	for _, m := range a.all() {
 		if _, err := m.exec(ctx, 3*time.Minute, m.Facts.composeCmd("up -d")); err != nil {
 			return err
 		}
 	}
-	oldID, err := a.Old.waitSelf(ctx)
-	if err != nil {
-		return err
-	}
-	if oldID != a.State.OldID {
-		return fmt.Errorf("%s came back with a different node ID: its metadata isn't the one that was there. Roll back", a.Old.Node.Host)
+	seen := map[string]string{}
+	for i, m := range a.Old {
+		id, err := m.waitSelf(ctx)
+		if err != nil {
+			return err
+		}
+		if id != a.State.Peers[i].ID {
+			return fmt.Errorf("%s came back with a different node ID: its metadata isn't the one that was there. Roll back", m.Node.Host)
+		}
+		seen[id] = m.Node.Host
 	}
 	newID, err := a.New.waitSelf(ctx)
 	if err != nil {
 		return err
 	}
-	if newID == oldID {
-		return fmt.Errorf("%s and %s report the same node ID: they must not share metadata", a.Old.Node.Host, a.New.Node.Host)
+	if other, ok := seen[newID]; ok {
+		return fmt.Errorf("%s and %s report the same node ID: they must not share metadata", other, a.New.Node.Host)
 	}
 	a.State.NewID = newID
-	a.logf("both nodes are up")
+	a.logf("every node is up")
 	return nil
 }
 
 func (a *AddNode) connect(ctx context.Context) error {
 	peer := a.State.NewID + "@" + a.State.NewAddr
-	if _, err := a.Old.garageCLI(ctx, time.Minute, "node connect "+sshexec.ShellQuote(peer)); err != nil {
-		return err
+	for _, m := range a.Old {
+		if _, err := m.garageCLI(ctx, time.Minute, "node connect "+sshexec.ShellQuote(peer)); err != nil {
+			return err
+		}
 	}
 	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
-		st, err := a.Old.Garage.GetClusterStatus(ctx)
+		st, err := a.Old[0].Garage.GetClusterStatus(ctx)
 		if err == nil {
+			up := 0
 			for _, n := range st.Nodes {
-				if n.ID == a.State.NewID && n.IsUp {
-					a.logf("%s sees %s", a.Old.Node.Host, a.New.Node.Host)
-					return nil
+				if n.IsUp {
+					up++
 				}
+			}
+			if up == a.State.Replicas() {
+				a.logf("%d nodes see each other", up)
+				return nil
 			}
 		}
 		if err := sleep(ctx, 2*time.Second); err != nil {
@@ -549,26 +725,37 @@ func (a *AddNode) connect(ctx context.Context) error {
 }
 
 func (a *AddNode) layout(ctx context.Context) error {
-	l, err := a.Old.Garage.GetClusterLayout(ctx)
+	g := a.Old[0].Garage
+	l, err := g.GetClusterLayout(ctx)
 	if err != nil {
 		return err
 	}
-	if l.RoleFor(a.State.OldID) != nil && l.RoleFor(a.State.NewID) != nil {
-		a.logf("both nodes already have a role, layout version %d", l.Version)
+	s := a.State
+	roles := append(append([]ExistingNode{}, s.Peers...), ExistingNode{ID: s.NewID, Zone: s.NewZone, Capacity: s.Capacity})
+	missing := 0
+	for _, r := range roles {
+		if l.RoleFor(r.ID) == nil {
+			missing++
+		}
+	}
+	if missing == 0 {
+		a.logf("every node already has a role, layout version %d", l.Version)
 		return nil
 	}
 	var version int64
-	for _, r := range []struct{ id, zone string }{{a.State.OldID, a.State.OldZone}, {a.State.NewID, a.State.NewZone}} {
-		staged, err := a.Old.Garage.AssignRole(ctx, r.id, r.zone, a.State.Capacity)
+	var zones []string
+	for _, r := range roles {
+		staged, err := g.AssignRole(ctx, r.ID, r.Zone, r.Capacity)
 		if err != nil {
 			return err
 		}
 		version = staged.Version + 1
+		zones = append(zones, fmt.Sprintf("%s %d GiB", r.Zone, r.Capacity>>30))
 	}
-	if err := a.Old.Garage.ApplyClusterLayout(ctx, version); err != nil {
+	if err := g.ApplyClusterLayout(ctx, version); err != nil {
 		return err
 	}
-	a.logf("layout version %d applied: zones %s and %s, %d GiB each", version, a.State.OldZone, a.State.NewZone, a.State.Capacity>>30)
+	a.logf("layout version %d applied: %s", version, strings.Join(zones, ", "))
 	return nil
 }
 
@@ -584,14 +771,35 @@ func (a *AddNode) stats(ctx context.Context, m *Member) (TableStats, error) {
 // again, so a large cluster only needs the command repeated.
 const syncTimeout = 30 * time.Minute
 
+// behind says how the nodes' copies differ, or "" when they all match the
+// first one.
+func (a *AddNode) behind(ctx context.Context, nodes []*Member) (string, TableStats, error) {
+	first, err := a.stats(ctx, nodes[0])
+	if err != nil {
+		return "", first, err
+	}
+	var diffs []string
+	for _, m := range nodes[1:] {
+		other, err := a.stats(ctx, m)
+		if err != nil {
+			return "", first, err
+		}
+		if d := SyncDiff(first, other); d != "" {
+			diffs = append(diffs, m.Node.Host+": "+d)
+		}
+	}
+	return strings.Join(diffs, "; "), first, nil
+}
+
 func (a *AddNode) sync(ctx context.Context) error {
 	for _, what := range []string{"tables", "blocks"} {
-		if _, err := a.Old.garageCLI(ctx, 2*time.Minute, "repair --all-nodes --yes "+what); err != nil {
+		if _, err := a.Old[0].garageCLI(ctx, 2*time.Minute, "repair --all-nodes --yes "+what); err != nil {
 			return err
 		}
 	}
 	deadline := time.Now().Add(syncTimeout)
 	var last string
+	a.logf("the new node starts fetching blocks about a minute after it learns of them")
 	// Two matching reads in a row: the counts can agree for a moment while
 	// work is still being queued.
 	matches := 0
@@ -599,16 +807,14 @@ func (a *AddNode) sync(ctx context.Context) error {
 		if err := sleep(ctx, 10*time.Second); err != nil {
 			return err
 		}
-		o, err1 := a.stats(ctx, a.Old)
-		n, err2 := a.stats(ctx, a.New)
-		if err := errors.Join(err1, err2); err != nil {
+		d, first, err := a.behind(ctx, a.all())
+		if err != nil {
 			last, matches = err.Error(), 0
 			continue
 		}
-		d := SyncDiff(o, n)
 		if d == "" {
 			if matches++; matches >= 2 {
-				a.logf("both nodes hold the same %d objects and %d blocks", o.Items["object"], o.Blocks)
+				a.logf("every node holds the same %d objects and %d blocks", first.Items["object"], first.Blocks)
 				return nil
 			}
 			continue
@@ -623,14 +829,15 @@ func (a *AddNode) sync(ctx context.Context) error {
 }
 
 func (a *AddNode) verify(ctx context.Context) error {
-	h, err := a.Old.Garage.GetClusterHealth(ctx)
+	h, err := a.Old[0].Garage.GetClusterHealth(ctx)
 	if err != nil {
 		return err
 	}
-	if h.Status != "healthy" || h.StorageNodesUp != 2 {
-		return fmt.Errorf("cluster is %q with %d storage nodes up, want healthy with 2", h.Status, h.StorageNodesUp)
+	n := a.State.Replicas()
+	if h.Status != "healthy" || h.StorageNodesUp != n {
+		return fmt.Errorf("cluster is %q with %d storage nodes up, want healthy with %d", h.Status, h.StorageNodesUp, n)
 	}
-	after, err := TakeInventory(ctx, a.Old.Garage)
+	after, err := TakeInventory(ctx, a.Old[0].Garage)
 	if err != nil {
 		return err
 	}
@@ -638,7 +845,7 @@ func (a *AddNode) verify(ctx context.Context) error {
 		return fmt.Errorf("the cluster doesn't match what was there before: %s", d)
 	}
 	c := a.State.Canary
-	for _, m := range []*Member{a.Old, a.New} {
+	for _, m := range a.all() {
 		s3, err := s3Client(m.Conn, a.State.Region, c.KeyID, c.Secret)
 		if err != nil {
 			return err
@@ -655,7 +862,7 @@ func (a *AddNode) verify(ctx context.Context) error {
 		a.logf("test object read back through %s", m.Node.Host)
 	}
 	a.removeCanary(ctx)
-	a.logf("%d buckets and %d keys match; cluster healthy, 2 nodes", len(a.State.Inventory.Buckets), len(a.State.Inventory.Keys))
+	a.logf("%d buckets and %d keys match; cluster healthy, %d nodes", len(a.State.Inventory.Buckets), len(a.State.Inventory.Keys), n)
 	return nil
 }
 
@@ -667,13 +874,13 @@ func (a *AddNode) removeCanary(ctx context.Context) {
 	}
 	var left []string
 	// A bucket with an object in it can't be deleted.
-	if s3, err := s3Client(a.Old.Conn, a.State.Region, c.KeyID, c.Secret); err == nil {
+	if s3, err := s3Client(a.Old[0].Conn, a.State.Region, c.KeyID, c.Secret); err == nil {
 		_ = s3.RemoveObject(ctx, c.Bucket, canaryObject, minio.RemoveObjectOptions{})
 	}
-	if err := a.Old.Garage.DeleteKey(ctx, c.KeyID); err != nil {
+	if err := a.Old[0].Garage.DeleteKey(ctx, c.KeyID); err != nil {
 		left = append(left, "key "+c.KeyID)
 	}
-	if err := a.Old.Garage.DeleteBucket(ctx, c.BucketID); err != nil {
+	if err := a.Old[0].Garage.DeleteBucket(ctx, c.BucketID); err != nil {
 		left = append(left, "bucket "+c.Bucket)
 	}
 	if len(left) > 0 {
@@ -681,24 +888,27 @@ func (a *AddNode) removeCanary(ctx context.Context) {
 	}
 }
 
-// TwoNodeFile is the cluster file after adding the node.
-func TwoNodeFile(before *config.GarageClusterFile, s *AddNodeState) *config.GarageClusterFile {
+// GrownFile is the cluster file after adding the node.
+func GrownFile(before *config.GarageClusterFile, s *AddNodeState) *config.GarageClusterFile {
 	out := *before
-	out.DeploymentType = "dual"
-	old := before.Nodes[0]
+	// A rerun of "record" starts from a file that may already list the node.
+	nodes := append([]config.Node{}, before.Nodes[:len(s.Peers)]...)
 	// Monitoring pairs Garage's hostnames with these names.
-	old.Name = old.Host
+	for i := range nodes {
+		nodes[i].Name = nodes[i].Host
+	}
 	added := s.New
 	added.Name = added.Host
-	out.Nodes = []config.Node{old, added}
-	out.Cluster.ReplicationFactor = 2
+	out.Nodes = append(nodes, added)
+	out.DeploymentType = map[int]string{2: "dual", 3: "triple"}[s.Replicas()]
+	out.Cluster.ReplicationFactor = s.Replicas()
 	out.Cluster.Region = s.Region
 	out.Cluster.GarageVersion = s.Version
 	return &out
 }
 
 func (a *AddNode) record(ctx context.Context) error {
-	p, err := config.Update(TwoNodeFile(a.Cluster, a.State))
+	p, err := config.Update(GrownFile(a.Cluster, a.State))
 	if err != nil {
 		return err
 	}
@@ -727,40 +937,54 @@ func (a *AddNode) removeNewNode(ctx context.Context) error {
 	return nil
 }
 
-// Rollback puts the single node back as it was when stopped. Anything
+// Rollback puts the existing nodes back as they were when stopped. Anything
 // written to the cluster since then is lost, so callers confirm first.
 func (a *AddNode) Rollback(ctx context.Context) error {
 	s, q := a.State, sshexec.ShellQuote
 	// The new node is cleaned up if it can be; being unable to reach it must
-	// not stop the old one from coming back.
+	// not stop the others from coming back.
 	if err := a.removeNewNode(ctx); err != nil {
 		a.logf("note: couldn't clean up %s (%v). Stop its garage container before trying again.", s.New.Host, err)
 	}
 
 	if s.Done["backup"] {
-		if _, err := a.Old.exec(ctx, 3*time.Minute, a.Old.Facts.composeCmd("stop")); err != nil {
+		// Every node stops before any is restored: they must never run with
+		// different copy counts.
+		for _, m := range a.Old {
+			if _, err := m.exec(ctx, 3*time.Minute, m.Facts.composeCmd("stop")); err != nil {
+				return err
+			}
+		}
+		for _, m := range a.Old {
+			d := a.backupDir(m)
+			meta, failed := m.file("meta"), m.file("meta.failed-"+s.Stamp)
+			// The current meta is kept, once; a rerun only restores again.
+			cmd := fmt.Sprintf("test -f %s && if [ ! -e %s ]; then mv %s %s; fi && rm -rf %s && cp -Rp %s %s && cp -p %s %s",
+				q(path.Join(d, "meta", "cluster_layout")),
+				q(failed), q(meta), q(failed),
+				q(meta), q(path.Join(d, "meta")), q(meta),
+				q(path.Join(d, "garage.toml")), q(m.file("garage.toml")))
+			if _, err := m.exec(ctx, 10*time.Minute, cmd); err != nil {
+				return fmt.Errorf("restoring the backup: %w", err)
+			}
+			a.logf("%s: metadata and garage.toml restored from %s", m.Node.Host, d)
+		}
+	}
+	for _, m := range a.Old {
+		if _, err := m.exec(ctx, 3*time.Minute, m.Facts.composeCmd("up -d")); err != nil {
 			return err
 		}
-		d := a.backupDir()
-		meta, failed := a.Old.file("meta"), a.Old.file("meta.failed-"+s.Stamp)
-		// The current meta is kept, once; a rerun only restores again.
-		cmd := fmt.Sprintf("test -f %s && if [ ! -e %s ]; then mv %s %s; fi && rm -rf %s && cp -Rp %s %s && cp -p %s %s",
-			q(path.Join(d, "meta", "cluster_layout")),
-			q(failed), q(meta), q(failed),
-			q(meta), q(path.Join(d, "meta")), q(meta),
-			q(path.Join(d, "garage.toml")), q(a.Old.file("garage.toml")))
-		if _, err := a.Old.exec(ctx, 10*time.Minute, cmd); err != nil {
-			return fmt.Errorf("restoring the backup: %w", err)
+	}
+	for _, m := range a.Old {
+		if _, err := m.waitSelf(ctx); err != nil {
+			return err
 		}
-		a.logf("%s: metadata and garage.toml restored from %s", a.Old.Node.Host, d)
-	}
-	if _, err := a.Old.exec(ctx, 3*time.Minute, a.Old.Facts.composeCmd("up -d")); err != nil {
-		return err
-	}
-	if _, err := a.Old.waitSelf(ctx); err != nil {
-		return err
 	}
 	a.removeCanary(ctx)
+	// The restored metadata may be from after writes were refused.
+	if err := a.unfreeze(ctx); err != nil {
+		return err
+	}
 
 	backup, err := s.clusterBackupPath()
 	if err != nil {
@@ -773,6 +997,6 @@ func (a *AddNode) Rollback(ctx context.Context) error {
 	if _, err := config.Update(old); err != nil {
 		return err
 	}
-	a.logf("%s is running as a single node again", a.Old.Node.Host)
+	a.logf("the cluster is back to %d node(s), as before", len(a.Old))
 	return s.remove()
 }

@@ -228,6 +228,15 @@ type BucketInfo struct {
 	Bytes                      int64    `json:"bytes"`
 	UnfinishedUploads          int64    `json:"unfinishedUploads"`
 	UnfinishedMultipartUploads int64    `json:"unfinishedMultipartUploads"`
+	// Keys are the access keys with permissions on this bucket.
+	Keys []BucketKeyGrant `json:"keys"`
+}
+
+// BucketKeyGrant is one key's permissions on a bucket, as GetBucketInfo
+// lists them.
+type BucketKeyGrant struct {
+	AccessKeyID string              `json:"accessKeyId"`
+	Permissions BucketKeyPermission `json:"permissions"`
 }
 
 // getBucketInfoRequest is GetBucketInfo's payload: the json-api CLI

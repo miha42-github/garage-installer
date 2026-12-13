@@ -207,8 +207,7 @@ func surveyUpgrade(ctx context.Context, o UpgradeOptions, cfg *config.GarageClus
 			return nil, fmt.Errorf("%s: %w", m.Node.Host, err)
 		}
 		// The metadata is copied onto the same disk.
-		out, err := m.exec(ctx, 2*time.Minute, fmt.Sprintf("du -sk %s | cut -f1; df -Pk %s | tail -1 | awk '{print $4}'",
-			sshexec.ShellQuote(m.file("meta")), sshexec.ShellQuote(m.Facts.Workdir)))
+		out, err := m.exec(ctx, 2*time.Minute, spaceCommand(m))
 		if err != nil {
 			return nil, err
 		}
@@ -248,6 +247,13 @@ func surveyUpgrade(ctx context.Context, o UpgradeOptions, cfg *config.GarageClus
 		Cluster: o.Cluster, From: from, To: to, Region: region,
 		Stamp: now.Format("20060102t150405"), Done: map[string]bool{}, StartedAt: now,
 	}, nil
+}
+
+// spaceCommand prints the size of a node's metadata and the free space in its
+// workdir, both in KiB, which parseSpace reads.
+func spaceCommand(m *Member) string {
+	return fmt.Sprintf("du -sk %s | cut -f1; df -Pk %s | tail -1 | awk '{print $4}'",
+		sshexec.ShellQuote(m.file("meta")), sshexec.ShellQuote(m.Facts.Workdir))
 }
 
 // parseSpace reads the two KiB figures: metadata size, then free space.

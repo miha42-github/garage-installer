@@ -28,20 +28,27 @@ type AddNodeOptions struct {
 }
 
 // checkAddNodeCluster refuses clusters add-node can't grow, before
-// anything is contacted.
-func checkAddNodeCluster(cfg *config.GarageClusterFile, o AddNodeOptions, resuming bool) error {
-	if len(cfg.Nodes) == 2 && !resuming {
-		return UsageError{fmt.Sprintf("cluster %s already has two nodes", o.Cluster)}
+// anything is contacted. An unfinished run has its own node count.
+func checkAddNodeCluster(cfg *config.GarageClusterFile, o AddNodeOptions, st *AddNodeState) error {
+	if st != nil {
+		if len(st.Peers) == 0 || len(cfg.Nodes) < len(st.Peers) {
+			return UsageError{"the unfinished add-node was written by another version of garage-tui; finish or roll it back with that one"}
+		}
+		return nil
 	}
-	if len(cfg.Nodes) != 1 && !resuming {
-		return UsageError{"add-node grows a single-node cluster to two"}
+	if len(cfg.Nodes) >= 3 {
+		return UsageError{fmt.Sprintf("cluster %s already has %d nodes; add-node grows one to two, or two to three", o.Cluster, len(cfg.Nodes))}
 	}
-	n := cfg.Nodes[0]
-	if n.Workdir == "" || n.SSHUser == "" {
-		return UsageError{"the cluster file has no workdir or SSH user: not a garage-tui install"}
+	if len(cfg.Nodes) == 0 {
+		return UsageError{"the cluster file lists no nodes"}
 	}
-	if !o.Rollback && strings.EqualFold(n.Host, o.Host) {
-		return UsageError{"the new node must be a different machine from " + n.Host}
+	for _, n := range cfg.Nodes {
+		if n.Workdir == "" || n.SSHUser == "" {
+			return UsageError{"the cluster file has no workdir or SSH user: not a garage-tui cluster (see `adopt`)"}
+		}
+		if !o.Rollback && strings.EqualFold(n.Host, o.Host) {
+			return UsageError{"the new node must be a different machine from " + n.Host}
+		}
 	}
 	return nil
 }
@@ -80,12 +87,6 @@ func RunAddNode(ctx context.Context, o AddNodeOptions, in io.Reader, out io.Writ
 	if o.Host == "" {
 		return UsageError{"--host is required"}
 	}
-	if o.SSHUser == "" {
-		o.SSHUser = "garage"
-	}
-	if o.Zone == "" {
-		o.Zone = "dc2"
-	}
 	cfg, err := config.Load(file)
 	if errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("no cluster named %q (looked for %s)", o.Cluster, file)
@@ -93,25 +94,33 @@ func RunAddNode(ctx context.Context, o AddNodeOptions, in io.Reader, out io.Writ
 	if err != nil {
 		return err
 	}
-	if err := checkAddNodeCluster(cfg, o, st != nil); err != nil {
+	if err := checkAddNodeCluster(cfg, o, st); err != nil {
 		return err
 	}
-	// Once the cluster file records two nodes, the first is still the one
-	// that was already there.
-	oldNode := cfg.Nodes[0]
+	// Once the cluster file records the new node, the ones that were there
+	// are still the first in it.
+	oldNodes := cfg.Nodes
+	if st != nil {
+		oldNodes = cfg.Nodes[:len(st.Peers)]
+	}
+	if o.SSHUser == "" {
+		o.SSHUser = oldNodes[0].SSHUser
+	}
 
 	connect := func(n config.Node) (*sshexec.Client, error) {
 		p("connecting to %s@%s", n.SSHUser, n.Host)
 		return sshexec.NewClient(n.Host, 0, n.SSHUser)
 	}
-	oc, err := connect(oldNode)
-	if err != nil {
-		return err
+	var old []*Member
+	for _, n := range oldNodes {
+		c, err := connect(n)
+		if err != nil {
+			return err
+		}
+		defer c.Close()
+		c.DockerBin, c.DockerHost = n.DockerBin, n.DockerHost
+		old = append(old, &Member{Node: n, Conn: c, Garage: garage.New(c), Facts: facts(n, c)})
 	}
-	defer oc.Close()
-	oc.DockerBin, oc.DockerHost = oldNode.DockerBin, oldNode.DockerHost
-	oldFacts := facts(oldNode, oc)
-	old := &Member{Node: oldNode, Conn: oc, Garage: garage.New(oc), Facts: oldFacts}
 
 	newNode := config.Node{Host: o.Host, SSHUser: o.SSHUser}
 	if st != nil {
@@ -136,9 +145,6 @@ func RunAddNode(ctx context.Context, o AddNodeOptions, in io.Reader, out io.Writ
 		newFacts = &st.NewFacts
 		p("resuming the add-node of %s started %s", st.New.Host, st.StartedAt.Local().Format("2006-01-02 15:04"))
 	}
-	if st.redoIfSameID() {
-		p("the earlier run recorded the wrong ID for %s: reading it again", st.New.Host)
-	}
 	a := &AddNode{
 		Cluster: cfg, State: st, Old: old,
 		Log: func(l string) { p("        %s", l) },
@@ -150,7 +156,7 @@ func RunAddNode(ctx context.Context, o AddNodeOptions, in io.Reader, out io.Writ
 
 	if o.Rollback {
 		p("")
-		p("Rollback puts %s back as a single node, as it was when it was stopped.", oldNode.Host)
+		p("Rollback puts %s back as %d node(s), as they were when stopped.", o.Cluster, len(old))
 		p("Anything written to the cluster since then is lost. %s's Garage files are moved aside.", st.New.Host)
 		if nc == nil {
 			p("%s can't be reached: it won't be cleaned up.", st.New.Host)
@@ -189,8 +195,25 @@ func RunAddNode(ctx context.Context, o AddNodeOptions, in io.Reader, out io.Writ
 		if err := step.Run(ctx, a); err != nil {
 			p("        FAILED: %s", err)
 			p("")
-			if !st.Done["canary"] {
-				p("%s is still serving as before.", oldNode.Host)
+			switch {
+			case step.Name == "prepare":
+				p("The cluster is still serving as before.")
+			case step.Name == "freeze" || step.Name == "canary":
+				// Nothing has been stopped, so don't leave it read-only.
+				uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+				defer cancel()
+				if uerr := a.unfreeze(uctx); uerr != nil {
+					p("Writes are still refused: %v. --rollback gives them back.", uerr)
+				} else {
+					st.Frozen = nil
+					delete(st.Done, "freeze")
+					if serr := st.Save(); serr != nil {
+						return serr
+					}
+					p("The cluster is still serving as before.")
+				}
+			case len(st.Frozen) > 0 && !st.Done["unfreeze"]:
+				p("Writes stay refused until the run finishes or is rolled back.")
 			}
 			p("Progress is saved. Run the same command again to resume, or undo it with:")
 			p("  garage-tui add-node --cluster %s --rollback", o.Cluster)
@@ -201,10 +224,15 @@ func RunAddNode(ctx context.Context, o AddNodeOptions, in io.Reader, out io.Writ
 		p("note: couldn't remove the checkpoint file: %v", err)
 	}
 	p("")
-	p("Cluster %s now has two nodes, with a copy of the data on each.", o.Cluster)
+	n := st.Replicas()
+	p("Cluster %s now has %d nodes, with a copy of the data on each.", o.Cluster, n)
 	p("  Dashboard   garage-tui -cluster %s", o.Cluster)
-	p("  Backups     %s on %s, and %s here (both hold secrets)", a.backupDir(), oldNode.Host, backup)
-	p("  Writes now need both nodes up; reads continue with one.")
+	p("  Backups     %s on each existing node, and %s here (both hold secrets)", a.backupDir(old[0]), backup)
+	if n == 3 {
+		p("  Reads and writes now continue with any one node down.")
+	} else {
+		p("  Writes now need both nodes up; reads continue with one.")
+	}
 	return nil
 }
 
@@ -220,77 +248,150 @@ func confirmed(o AddNodeOptions, in io.Reader, out io.Writer) bool {
 
 func printAddNodePlan(p func(string, ...any), a *AddNode) {
 	s := a.State
+	rf := s.Replicas()
 	p("")
 	p("What will change (cluster %s):", s.Cluster)
-	p("  %-12s stops; metadata and config copied; old layout moved aside; replication_factor 1 → 2", a.Old.Node.Host)
-	p("  %-12s gets %s with Garage %s, same secrets and region (%s)", s.New.Host, a.New.Facts.Workdir, s.Version, s.Region)
-	p("  layout       new: %s in zone %s, %s in zone %s, %d GiB each", a.Old.Node.Host, s.OldZone, s.New.Host, s.NewZone, s.Capacity>>30)
+	for i, m := range a.Old {
+		p("  %-12s stops; metadata and config copied; old layout moved aside; replication_factor %d → %d; zone %s", m.Node.Host, rf-1, rf, s.Peers[i].Zone)
+	}
+	p("  %-12s gets %s with Garage %s, same secrets and region (%s); zone %s, %d GiB", s.New.Host, a.New.Facts.Workdir, s.Version, s.Region, s.NewZone, s.Capacity>>30)
+	if a.Cluster.AdoptedFrom != "" {
+		p("  Adopted cluster: %s gets a copy of the existing compose file, run as its own user.", s.New.Host)
+	}
 	if inv := s.Inventory; inv != nil {
 		p("  must survive %d buckets, %d keys", len(inv.Buckets), len(inv.Keys))
 	}
 	p("")
-	p("The service is DOWN from the stop until the checks pass. Stop applications that write to it first.")
+	p("Writes are REFUSED from the start until the checks pass: every access key loses write")
+	p("permission, and gets it back at the end. Reads work, except while the nodes are stopped,")
+	p("when NOTHING is served.")
 	p("Garage does not officially support changing replication_factor on an existing cluster.")
-	p("If it goes wrong, --rollback restores the single node as it was when stopped.")
+	p("If it goes wrong before it finishes, --rollback restores the nodes as they were when stopped.")
 	p("")
 }
 
-// surveyAddNode reads both nodes and changes nothing.
-func surveyAddNode(ctx context.Context, o AddNodeOptions, cfg *config.GarageClusterFile, old *Member, nc *sshexec.Client, p func(string, ...any)) (*AddNodeState, *Facts, error) {
-	p("survey of %s (read-only):", old.Node.Host)
-	toml, err := old.cat(ctx, "garage.toml")
+// surveyAddNode reads every node and changes nothing.
+func surveyAddNode(ctx context.Context, o AddNodeOptions, cfg *config.GarageClusterFile, old []*Member, nc *sshexec.Client, p func(string, ...any)) (*AddNodeState, *Facts, error) {
+	p("survey of the running cluster (read-only):")
+	adopted := cfg.AdoptedFrom != ""
+	rf := len(old)
+	var tc NodeConfigText
+	var version, compose0, secrets0 string
+	var peers []ExistingNode
+	h, err := old[0].Garage.GetClusterHealth(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("Garage on %s isn't answering: %w", old[0].Node.Host, err)
+	}
+	if h.Status != "healthy" || h.StorageNodesUp != rf {
+		return nil, nil, fmt.Errorf("the cluster is %q with %d of %d nodes up; it must be healthy before it is changed", h.Status, h.StorageNodesUp, rf)
+	}
+	l, err := old[0].Garage.GetClusterLayout(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	tc, err := ParseNodeToml(toml)
+	if len(l.Roles) != rf || len(l.StagedRoleChanges) != 0 {
+		return nil, nil, fmt.Errorf("expected %d storage node(s) and no staged changes; found %d and %d", rf, len(l.Roles), len(l.StagedRoleChanges))
+	}
+	var zones []string
+	for i, m := range old {
+		toml, err := m.cat(ctx, "garage.toml")
+		if err != nil {
+			return nil, nil, err
+		}
+		parse := ParseNodeToml
+		if adopted {
+			parse = parseToml
+		}
+		c, err := parse(toml)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", m.Node.Host, err)
+		}
+		if c.ReplicationFactor != rf {
+			return nil, nil, fmt.Errorf("%s: replication_factor is %d, not %d", m.Node.Host, c.ReplicationFactor, rf)
+		}
+		// Compared, never printed: the new node gets the first node's file.
+		secrets := tomlValue(toml, "rpc_secret") + tomlValue(toml, "admin_token") + tomlValue(toml, "metrics_token")
+		compose, err := m.cat(ctx, "docker-compose.yml")
+		if err != nil {
+			return nil, nil, err
+		}
+		u := &Upgrade{Cluster: cfg}
+		v, err := u.composeVersion(compose)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", m.Node.Host, err)
+		}
+		if i == 0 {
+			tc, version, compose0, secrets0 = c, v, compose, secrets
+		} else if v != version || c.Region != tc.Region || secrets != secrets0 {
+			return nil, nil, fmt.Errorf("%s and %s differ in version, region or secrets; sort that out first", old[0].Node.Host, m.Node.Host)
+		}
+		if _, err := m.exec(ctx, checkTimeout, "test -f "+sshexec.ShellQuote(m.file("meta/cluster_layout"))); err != nil {
+			return nil, nil, fmt.Errorf("no %s: is the workdir right?", m.file("meta/cluster_layout"))
+		}
+		if err := composeManages(ctx, m); err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", m.Node.Host, err)
+		}
+		out, err := m.exec(ctx, 2*time.Minute, spaceCommand(m))
+		if err != nil {
+			return nil, nil, err
+		}
+		metaKB, freeKB, err := parseSpace(out)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", m.Node.Host, err)
+		}
+		if freeKB < 2*metaKB+100*1024 {
+			return nil, nil, fmt.Errorf("%s: not enough free disk to copy the metadata", m.Node.Host)
+		}
+		id, err := m.waitSelf(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		role := l.RoleFor(id)
+		if role == nil || role.Capacity == nil {
+			return nil, nil, fmt.Errorf("%s has no storage role in the layout", m.Node.Host)
+		}
+		peers = append(peers, ExistingNode{ID: id, Addr: c.RPCPublicAddr, Zone: role.Zone, Capacity: *role.Capacity})
+		zones = append(zones, role.Zone)
+		p("  %-12s Garage %s, zone %s, %d GiB, metadata %d MiB", m.Node.Host, v, role.Zone, *role.Capacity>>30, metaKB/1024)
+	}
+	// Every existing node must already hold everything, or moving the layout
+	// aside could leave the only copy of something unlisted.
+	if rf > 1 {
+		d, _, err := (&AddNode{}).behind(ctx, old)
+		if err != nil {
+			return nil, nil, err
+		}
+		if d != "" {
+			return nil, nil, fmt.Errorf("the nodes' copies differ (%s); wait for them to sync first", d)
+		}
+	}
+	if o.Zone == "" {
+		o.Zone = NextZone(zones)
+	}
+	capacity := peers[0].Capacity
+	for _, peer := range peers {
+		if peer.Zone == o.Zone {
+			return nil, nil, UsageError{"--zone must differ from the existing zones: " + strings.Join(zones, ", ")}
+		}
+		capacity = min(capacity, peer.Capacity)
+	}
+	inv, err := TakeInventory(ctx, old[0].Garage)
 	if err != nil {
 		return nil, nil, err
 	}
-	if tc.ReplicationFactor != 1 {
-		return nil, nil, fmt.Errorf("replication_factor is %d, not 1", tc.ReplicationFactor)
-	}
-	compose, err := old.cat(ctx, "docker-compose.yml")
-	if err != nil {
-		return nil, nil, err
-	}
-	version, err := ComposeVersion(compose)
-	if err != nil {
-		return nil, nil, err
-	}
-	if _, err := old.exec(ctx, checkTimeout, "test -f "+sshexec.ShellQuote(old.file("meta/cluster_layout"))); err != nil {
-		return nil, nil, fmt.Errorf("no %s: is the workdir right?", old.file("meta/cluster_layout"))
-	}
-	h, err := old.Garage.GetClusterHealth(ctx)
-	if err != nil {
-		return nil, nil, fmt.Errorf("Garage on %s isn't answering: %w", old.Node.Host, err)
-	}
-	if h.Status != "healthy" {
-		return nil, nil, fmt.Errorf("the cluster is %q; it must be healthy before it is changed", h.Status)
-	}
-	l, err := old.Garage.GetClusterLayout(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(l.Roles) != 1 || len(l.StagedRoleChanges) != 0 || l.Roles[0].Capacity == nil {
-		return nil, nil, fmt.Errorf("expected one storage node and no staged changes; found %d and %d", len(l.Roles), len(l.StagedRoleChanges))
-	}
-	role := l.Roles[0]
-	if role.Zone == o.Zone {
-		return nil, nil, UsageError{"--zone must differ from the existing node's zone, " + role.Zone}
-	}
-	inv, err := TakeInventory(ctx, old.Garage)
-	if err != nil {
-		return nil, nil, err
-	}
-	p("  healthy, Garage %s, region %s, zone %s, %d GiB, %d buckets, %d keys", version, tc.Region, role.Zone, *role.Capacity>>30, len(inv.Buckets), len(inv.Keys))
+	p("  healthy, region %s, %d buckets, %d keys", tc.Region, len(inv.Buckets), len(inv.Keys))
 
 	p("checks on %s:", o.Host)
 	workdir := o.Workdir
 	if workdir == "" {
+		// The same place as on the other nodes.
 		workdir = "~/garage"
+		if adopted {
+			workdir = old[0].Node.Workdir
+		}
 	}
 	s := Settings{Host: o.Host, SSHUser: o.SSHUser, ClusterName: o.Cluster, Workdir: workdir,
-		CapacityGB: int(*role.Capacity >> 30), GarageVersion: version, Region: tc.Region}
+		CapacityGB: int(capacity >> 30), GarageVersion: version, Region: tc.Region}
 	facts, checks := Preflight(ctx, nc, s, Options{})
 	for _, c := range checks {
 		p("  %-4s  %-20s %s", c.Status, c.Name, c.Detail)
@@ -301,18 +402,23 @@ func surveyAddNode(ctx context.Context, o AddNodeOptions, cfg *config.GarageClus
 	if Blocking(checks) {
 		return nil, nil, errors.New("checks failed; nothing was changed")
 	}
-	host, port, err := net.SplitHostPort(tc.RPCPublicAddr)
-	if err != nil {
-		return nil, nil, err
+	if adopted && strings.Contains(compose0, "network_mode: host") && facts.Platform.OS == "darwin" {
+		return nil, nil, errors.New("the cluster uses host networking, which a Mac can't; the new node must be Linux")
 	}
 	probe := "nc -z -w 5 "
 	if facts.Platform.OS == "darwin" {
 		probe = "nc -z -G 5 "
 	}
-	if _, err := run(ctx, nc, checkTimeout, probe+sshexec.ShellQuote(host)+" "+port); err != nil {
-		return nil, nil, fmt.Errorf("%s can't reach %s: open the RPC port between the nodes", o.Host, tc.RPCPublicAddr)
+	for i, peer := range peers {
+		host, port, err := net.SplitHostPort(peer.Addr)
+		if err != nil {
+			return nil, nil, err
+		}
+		if _, err := run(ctx, nc, checkTimeout, probe+sshexec.ShellQuote(host)+" "+port); err != nil {
+			return nil, nil, fmt.Errorf("%s can't reach %s: open the RPC port between the nodes", o.Host, peer.Addr)
+		}
+		p("  PASS  %-20s reaches %s", "RPC port", old[i].Node.Host)
 	}
-	p("  PASS  %-20s reaches %s", "RPC port", old.Node.Host)
 	exists, err := run(ctx, nc, checkTimeout, "if [ -e "+sshexec.ShellQuote(path.Join(facts.Workdir, "meta", "node_key"))+" ]; then echo yes; fi")
 	if err != nil {
 		return nil, nil, err
@@ -321,10 +427,6 @@ func surveyAddNode(ctx context.Context, o AddNodeOptions, cfg *config.GarageClus
 		return nil, nil, fmt.Errorf("%s already holds Garage metadata in %s; move it aside or use --workdir", o.Host, facts.Workdir)
 	}
 
-	oldID, err := old.waitSelf(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
 	node := config.Node{
 		Name: o.Host, Host: o.Host, SSHUser: o.SSHUser,
 		Platform: facts.Platform.OS, Arch: facts.Platform.Arch, DockerKind: facts.DockerKind,
@@ -333,8 +435,7 @@ func surveyAddNode(ctx context.Context, o AddNodeOptions, cfg *config.GarageClus
 	now := time.Now().UTC()
 	return &AddNodeState{
 		Cluster: o.Cluster, New: node, NewFacts: *facts,
-		NewAddr: net.JoinHostPort(nc.RemoteIP(), fmt.Sprint(Ports.RPC)), OldAddr: tc.RPCPublicAddr, OldID: oldID,
-		OldZone: role.Zone, NewZone: o.Zone, Capacity: *role.Capacity,
+		NewAddr: net.JoinHostPort(nc.RemoteIP(), fmt.Sprint(Ports.RPC)), NewZone: o.Zone, Peers: peers, Capacity: capacity,
 		Version: version, Region: tc.Region, Stamp: now.Format("20060102t150405"),
 		Inventory: &inv, Done: map[string]bool{}, StartedAt: now,
 	}, facts, nil

@@ -37,10 +37,16 @@ type NodeConfigText struct {
 // ParseNodeToml reads the settings add-node depends on. It never returns or
 // quotes the secrets.
 func ParseNodeToml(toml string) (NodeConfigText, error) {
-	var c NodeConfigText
 	if !strings.Contains(toml, generatedMarker) {
-		return c, errors.New("garage.toml wasn't written by garage-tui")
+		return NodeConfigText{}, errors.New("garage.toml wasn't written by garage-tui")
 	}
+	return parseToml(toml)
+}
+
+// parseToml is ParseNodeToml for any garage.toml, such as one the Deno
+// wizard wrote.
+func parseToml(toml string) (NodeConfigText, error) {
+	var c NodeConfigText
 	rf := rfLineRE.FindAllStringSubmatch(toml, -1)
 	if len(rf) != 1 {
 		return c, errors.New("garage.toml needs exactly one replication_factor line")
@@ -74,11 +80,11 @@ func SetReplicationFactor(toml string, rf int) string {
 
 // NewNodeToml derives the joining node's garage.toml from the running
 // node's: same secrets, region and settings; its own address; and the
-// running node as its bootstrap peer.
-func NewNodeToml(existing string, rf int, publicAddr, peer string) string {
+// running nodes as its bootstrap peers.
+func NewNodeToml(existing string, rf int, publicAddr string, peers ...string) string {
 	t := SetReplicationFactor(existing, rf)
 	t = rpcAddrRE.ReplaceAllLiteralString(t, `rpc_public_addr = "`+publicAddr+`"`)
-	return peersRE.ReplaceAllLiteralString(t, "bootstrap_peers = [\n  \""+peer+"\"\n]")
+	return peersRE.ReplaceAllLiteralString(t, "bootstrap_peers = [\n  \""+strings.Join(peers, "\",\n  \"")+"\"\n]")
 }
 
 // ComposeVersion is the Garage image tag in a compose file.
@@ -97,6 +103,65 @@ func imageTag(compose string) (string, error) {
 		return "", fmt.Errorf("docker-compose.yml has no %s image line", Image)
 	}
 	return m[1], nil
+}
+
+var (
+	userRE = regexp.MustCompile(`(?m)^([ \t]*user:[ \t]*)"?[0-9]+:[0-9]+"?[ \t]*$`)
+	zoneRE = regexp.MustCompile(`^(.*?)([0-9]+)$`)
+)
+
+// CopiedCompose is an adopted cluster's compose file for a joining node: the
+// same file, run as that node's own user. Where its volumes end up is checked
+// on the node afterwards.
+func CopiedCompose(compose string, uid, gid int) string {
+	return userRE.ReplaceAllString(compose, fmt.Sprintf(`${1}"%d:%d"`, uid, gid))
+}
+
+// NextZone names a zone for the joining node in the style of the existing
+// ones: zone1, zone2 → zone3.
+func NextZone(used []string) string {
+	taken := map[string]bool{}
+	prefix := "dc"
+	for _, z := range used {
+		taken[z] = true
+		if m := zoneRE.FindStringSubmatch(z); m != nil {
+			prefix = m[1]
+		}
+	}
+	for n := len(used) + 1; ; n++ {
+		if z := prefix + strconv.Itoa(n); !taken[z] {
+			return z
+		}
+	}
+}
+
+// A joining node fetches a block only 2 × rpc_timeout after learning it needs
+// it, in case the writer is still sending it: ten minutes by default. Nobody
+// is writing to a joining node, so it gets a short timeout until it has caught
+// up, and then the line is removed.
+const joinTimeoutLine = "rpc_timeout_msec = 30000 # garage-tui: only while joining"
+
+var (
+	timeoutRE = regexp.MustCompile(`(?m)^rpc_timeout_msec[ \t]*=`)
+	sectionRE = regexp.MustCompile(`(?m)^\[`)
+)
+
+// ShortenTimeout adds the joining line, unless the file sets its own timeout.
+func ShortenTimeout(toml string) string {
+	if timeoutRE.MatchString(toml) {
+		return toml
+	}
+	// A top-level key must come before the first [section].
+	i := len(toml)
+	if m := sectionRE.FindStringIndex(toml); m != nil {
+		i = m[0]
+	}
+	return toml[:i] + joinTimeoutLine + "\n" + toml[i:]
+}
+
+// RestoreTimeout removes the line ShortenTimeout added, and nothing else.
+func RestoreTimeout(toml string) string {
+	return strings.Replace(toml, joinTimeoutLine+"\n", "", 1)
 }
 
 var nodeIDRE = regexp.MustCompile(`(?m)^([0-9a-f]{64})(@|$)`)

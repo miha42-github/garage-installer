@@ -76,9 +76,10 @@ func usage() {
       Run it again after a failure to finish. Exit codes: 0 done, 1 failed,
       2 refused (bad flags).
 
-  garage-tui add-node --cluster NAME --host HOST [--user garage] [--workdir ~/garage]
-                      [--zone dc2] [--confirm NAME] | --rollback
-                      grow a single-node cluster to two (stops the service meanwhile)
+  garage-tui add-node --cluster NAME --host HOST [--user USER] [--workdir DIR]
+                      [--zone ZONE] [--confirm NAME] | --rollback
+      Grow a cluster from one node to two, or two to three, with a copy of the
+      data on every node. The service is down meanwhile.
 
   garage-tui upgrade --cluster NAME [--version v2.6.0] [--one-node] [--confirm NAME]
                      | --rollback
@@ -173,9 +174,9 @@ func runAddNode(args []string) int {
 	var o install.AddNodeOptions
 	fs.StringVar(&o.Cluster, "cluster", "", "cluster name (~/.garage-installer/clusters/NAME.json)")
 	fs.StringVar(&o.Host, "host", "", "SSH host or ~/.ssh/config alias of the joining node")
-	fs.StringVar(&o.SSHUser, "user", "", "service user on the joining node (default garage)")
-	fs.StringVar(&o.Workdir, "workdir", "", "workdir on the joining node (default ~/garage)")
-	fs.StringVar(&o.Zone, "zone", "", "zone of the joining node (default dc2)")
+	fs.StringVar(&o.SSHUser, "user", "", "service user on the joining node (default: the first node's)")
+	fs.StringVar(&o.Workdir, "workdir", "", "workdir on the joining node (default ~/garage; for an adopted cluster, the first node's)")
+	fs.StringVar(&o.Zone, "zone", "", "zone of the joining node (default: the next after the existing ones)")
 	fs.StringVar(&o.Confirm, "confirm", "", "the cluster name, to proceed without being asked")
 	fs.BoolVar(&o.Rollback, "rollback", false, "undo an unfinished add-node")
 	if err := fs.Parse(args); err != nil {
